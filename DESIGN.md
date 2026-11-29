@@ -1,5 +1,7 @@
 # Cat and birds over tmux: design decisions
 
+The project is called ravelall. It was called stariie until 2026-11-28, when everything in the repo was renamed: the app, its identifier (`dev.ravelall.app`), the hook script, the tmux pane options (`@ravelall_…`) and the environment variables (`RAVELALL_…`). The repo folder is still `~/storage/github/stariie`.
+
 Status: design agreed in conversation on 2026-11-28. All four build steps exist as of 2026-11-28: terminal showing tmux, control client and own tab bar, hooks and agent states, and the birds and cat (`src/overlay.ts`; sprites in `src/birds.ts` and `src/cat.ts`, preview at `/sprites.html` on the dev server). Sketch: https://claude.ai/artifact/Rpzuf4uMSbj9Y7sevDqumL
 
 ## Idea
@@ -50,11 +52,11 @@ Choices made while building, not yet confirmed by the user:
 
 - Colours: six (blue, green, pink, purple, teal, grey). A new agent takes the colour the fewest current birds wear. The colour belongs to the tmux pane and is remembered across app restarts for as long as the pane exists.
 - Name tags: the pane title without Claude Code's leading status glyph, cut with an ellipsis at 60 px above a tab and at 24 characters in a pane. Each bird above a tab gets a 64 px slot.
-- Renaming a bird (asked for by the user 2026-11-28): double-click its name tag, type, Enter. The name is kept as the tmux pane option `@stariie_name` and wins over the pane title, so Claude Code's title updates no longer change the tag. An empty name goes back to the pane title. The name belongs to the pane: it survives an app restart, and a new agent started in the same pane inherits it.
+- Renaming a bird (asked for by the user 2026-11-28): double-click its name tag, type, Enter. The name is kept as the tmux pane option `@ravelall_name` and wins over the pane title, so Claude Code's title updates no longer change the tag. An empty name goes back to the pane title. The name belongs to the pane: it survives an app restart, and a new agent started in the same pane inherits it.
 - Asking about the other sessions (asked for by the user 2026-11-28): a click on the cat makes it alert for 8 seconds and brings out a "+" button beside it; a second click or a drag puts it away. The button opens a tmux window `ask` running an interactive Claude Code session, which the hooks turn into a bird like any other.
-  - The app keeps an index file of the sessions (name, state, tmux window, folder, transcript path) in its cache folder, `~/Library/Caches/dev.stariie.app/sessions-<app pid>.md`. The new session is told, through an appended system prompt, where the index is and that it may open a transcript when a question needs it.
-  - The session is started with `--tools Read,Grep,Glob`, so it can read and search but not change or run anything, and with `--add-dir` for the cache folder and for `~/.claude/projects`, where the transcripts are. It runs in `~/storage/claude` (the user's choice; `STARIIE_ASK_DIR` names another folder, and the cache folder stands in if the folder is missing).
-  - The hook script now also records the transcript path (`@stariie_transcript`) and marks the cat's session (`@stariie_ask`, from the `STARIIE_ASK` environment variable) so that it is left out of its own index. A session's transcript path is unknown until its next hook event after this change.
+  - The app keeps an index file of the sessions (name, state, tmux window, folder, transcript path) in its cache folder, `~/Library/Caches/dev.ravelall.app/sessions-<app pid>.md`. The new session is told, through an appended system prompt, where the index is and that it may open a transcript when a question needs it.
+  - The session is started with `--tools Read,Grep,Glob`, so it can read and search but not change or run anything, and with `--add-dir` for the cache folder and for `~/.claude/projects`, where the transcripts are. It runs in `~/storage/claude` (the user's choice; `RAVELALL_ASK_DIR` names another folder, and the cache folder stands in if the folder is missing).
+  - The hook script now also records the transcript path (`@ravelall_transcript`) and marks the cat's session (`@ravelall_ask`, from the `RAVELALL_ASK` environment variable) so that it is left out of its own index. A session's transcript path is unknown until its next hook event after this change.
   - This reverses two earlier lines for this one feature: the app now starts a model session, but only when the user asks; and the cat still never talks, the answer comes from the new bird's terminal.
 - A zoomed pane hides the other panes of its window, so their birds perch above the tab until the zoom ends.
 - Birds fly only when they change between a tab and a pane. Asked for by the user 2026-11-28: after a window switch each bird waits a moment (0.35 to 0.8 s, different per bird), then speeds up, flaps along a shallow arc with a bob on every wing beat, and slows down to land. A flight takes 1.1 to 2.6 s depending on distance (slowed to half speed at the user's request).
@@ -77,7 +79,7 @@ Proposed shape, a Tauri app:
 - Rust backend
   - PTY client: runs `tmux attach` in a pseudo-terminal and passes bytes both ways to xterm.js.
   - Control client: a second tmux client in control mode (`tmux -C attach`), with client flags so it neither affects window size nor receives pane output. It reports window and layout changes, answers queries (window list, pane positions, pane titles) and runs commands (select a window when a tab is clicked, rename a pane).
-  - Agent state (changed 2026-11-28, replaces the proposed hook listener socket): Claude Code hooks run `hooks/stariie-hook.sh`, which stores the state as the tmux pane option `@stariie_state` on the pane named by `TMUX_PANE`. The control client subscribes to that option and the pane title. Reasons: the state lives in tmux, so it survives an app restart, and there is no socket to find or keep alive. Cost: tmux checks subscriptions about once a second, so a change can take up to a second to show.
+  - Agent state (changed 2026-11-28, replaces the proposed hook listener socket): Claude Code hooks run `hooks/ravelall-hook.sh`, which stores the state as the tmux pane option `@ravelall_state` on the pane named by `TMUX_PANE`. The control client subscribes to that option and the pane title. Reasons: the state lives in tmux, so it survives an app restart, and there is no socket to find or keep alive. Cost: tmux checks subscriptions about once a second, so a change can take up to a second to show.
   - State store: the control client re-reads the window and pane lists on every change (window, position, size, title, agent state per pane) and pushes them to the window.
 - App window (webview)
   - One xterm.js instance showing tmux as usual. It gets the window height minus the strip and bar.
@@ -114,7 +116,7 @@ Settings example: `hooks/claude-settings.example.json`.
 
 Checked with real sessions in a tmux pane: `TMUX_PANE` is available inside hooks, and a session went unset, idle, working, waiting (AskUserQuestion), working, idle, unset.
 
-Killed or crashed agents: the hook also records Claude Code's process id as `@stariie_pid`. The app checks every 3 seconds and removes the state once that process is gone.
+Killed or crashed agents: the hook also records Claude Code's process id as `@ravelall_pid`. The app checks every 3 seconds and removes the state once that process is gone.
 
 Install with `npm run install-hooks` (writes `~/.claude/settings.json`, keeps a backup beside it); `npm run remove-hooks` takes them out.
 

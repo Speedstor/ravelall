@@ -38,7 +38,7 @@ struct Pane {
     width: u32,
     height: u32,
     /// "working", "waiting" or "idle" when a coding agent runs in the pane.
-    /// Set by the agent's hooks as the pane option @stariie_state.
+    /// Set by the agent's hooks as the pane option @ravelall_state.
     agent: Option<String>,
     /// Process id of the agent, recorded by the same hooks.
     #[serde(skip)]
@@ -46,11 +46,11 @@ struct Pane {
     /// True when the pane is on screen: its window is the current one and,
     /// if that window is zoomed, it is the zoomed pane.
     visible: bool,
-    /// Name the user gave the bird, kept as the pane option @stariie_name.
+    /// Name the user gave the bird, kept as the pane option @ravelall_name.
     /// Empty when there is none; the bird then goes by the pane title.
     name: String,
     /// True for the session started from the cat, which knows about the
-    /// others (pane option @stariie_ask, set by the hooks).
+    /// others (pane option @ravelall_ask, set by the hooks).
     ask: bool,
     /// The agent session's transcript file, recorded by the hooks.
     #[serde(skip)]
@@ -69,11 +69,11 @@ struct TmuxState {
     panes: Vec<Pane>,
 }
 
-const PANE_FORMAT: &str = "#{pane_id}\t#{window_id}\t#{pane_index}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{@stariie_state}\t#{@stariie_pid}\t#{?window_active,#{?window_zoomed_flag,#{pane_active},1},0}\t#{@stariie_name}\t#{@stariie_ask}\t#{@stariie_transcript}\t#{pane_current_path}\t#{pane_title}";
+const PANE_FORMAT: &str = "#{pane_id}\t#{window_id}\t#{pane_index}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{@ravelall_state}\t#{@ravelall_pid}\t#{?window_active,#{?window_zoomed_flag,#{pane_active},1},0}\t#{@ravelall_name}\t#{@ravelall_ask}\t#{@ravelall_transcript}\t#{pane_current_path}\t#{pane_title}";
 
 /// tmux tells us when this changes for any pane of the session, without the
 /// app polling. The value itself is not used: any change triggers a re-read.
-const SUBSCRIPTION: &str = "stariie:%*:#{@stariie_state} #{@stariie_name} #{pane_title}";
+const SUBSCRIPTION: &str = "ravelall:%*:#{@ravelall_state} #{@ravelall_name} #{pane_title}";
 
 /// What to do with the reply to a command we sent. tmux answers commands in
 /// the order they were sent, so a queue is enough to match them up.
@@ -317,10 +317,10 @@ fn read_loop(
                 for pane in gone {
                     let mut sender = sender.lock().unwrap();
                     sender.send(
-                        &format!("set-option -p -u -t '{pane}' @stariie_state"),
+                        &format!("set-option -p -u -t '{pane}' @ravelall_state"),
                         Reply::Ignore,
                     );
-                    for option in ["@stariie_pid", "@stariie_transcript", "@stariie_ask"] {
+                    for option in ["@ravelall_pid", "@ravelall_transcript", "@ravelall_ask"] {
                         sender.send(
                             &format!("set-option -p -u -t '{pane}' {option}"),
                             Reply::Ignore,
@@ -479,12 +479,12 @@ pub fn tmux_name_bird(
         .trim()
         .to_string();
     let command = if name.is_empty() {
-        format!("set-option -p -u -t '{pane}' @stariie_name")
+        format!("set-option -p -u -t '{pane}' @ravelall_name")
     } else {
         // Inside single quotes tmux takes everything literally except the
         // quote itself.
         let quoted = name.replace('\'', "'\\''");
-        format!("set-option -p -t '{pane}' @stariie_name '{quoted}'")
+        format!("set-option -p -t '{pane}' @ravelall_name '{quoted}'")
     };
     let control = state.control.lock().unwrap();
     let control = control.as_ref().ok_or("control client not running")?;
@@ -533,7 +533,7 @@ fn bird_name(pane: &Pane) -> &str {
 fn session_index(state: &TmuxState) -> String {
     let mut text = format!(
         "# Claude Code sessions in tmux session \"{}\"\n\n\
-         The stariie app rewrites this file whenever something changes.\n",
+         The ravelall app rewrites this file whenever something changes.\n",
         state.session_name
     );
     let mut any = false;
@@ -582,7 +582,7 @@ pub fn tmux_ask_window(app: AppHandle, state: State<'_, ControlState>) -> Result
     std::fs::write(
         &prompt,
         format!(
-            "You were started from the stariie app to answer questions about the other \
+            "You were started from the ravelall app to answer questions about the other \
              Claude Code sessions running in this tmux session.\n\n\
              The file {index} lists them: name, state, folder and transcript path. The app \
              keeps it up to date, so read it again whenever the current state matters. The \
@@ -600,8 +600,8 @@ pub fn tmux_ask_window(app: AppHandle, state: State<'_, ControlState>) -> Result
         &launcher,
         format!(
             "#!/bin/sh\n\
-             # Written by the stariie app: the session started from the cat.\n\
-             STARIIE_ASK=1 exec claude -n ask \\\n  \
+             # Written by the ravelall app: the session started from the cat.\n\
+             RAVELALL_ASK=1 exec claude -n ask \\\n  \
              --append-system-prompt-file {} \\\n  \
              --tools Read,Grep,Glob --allowedTools Read,Grep,Glob \\\n  \
              --add-dir {} {}\n",
@@ -617,9 +617,9 @@ pub fn tmux_ask_window(app: AppHandle, state: State<'_, ControlState>) -> Result
     let inner = format!("exec sh {}", quote(&launcher.to_string_lossy()));
     let outer = format!("exec \"${{SHELL:-/bin/sh}}\" -lic {}", quote(&inner));
     // It runs in ~/storage/claude (the user's choice), or the folder named by
-    // STARIIE_ASK_DIR. If that folder is missing, the app's own folder, where
+    // RAVELALL_ASK_DIR. If that folder is missing, the app's own folder, where
     // the index file is, stands in.
-    let folder = std::env::var("STARIIE_ASK_DIR")
+    let folder = std::env::var("RAVELALL_ASK_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(&home).join("storage/claude"));
     let folder = if folder.is_dir() { folder } else { dir.clone() };

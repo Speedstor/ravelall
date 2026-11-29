@@ -41,21 +41,21 @@ pub(crate) fn tmux_bin() -> Result<PathBuf, String> {
 }
 
 /// Arguments that come before the tmux subcommand.
-/// STARIIE_TMUX_SOCKET picks a separate tmux server (`tmux -L <name>`).
+/// RAVELALL_TMUX_SOCKET picks a separate tmux server (`tmux -L <name>`).
 pub(crate) fn server_args() -> Vec<String> {
     let mut args = vec!["-u".to_string()];
-    if let Ok(socket) = std::env::var("STARIIE_TMUX_SOCKET") {
+    if let Ok(socket) = std::env::var("RAVELALL_TMUX_SOCKET") {
         args.push("-L".into());
         args.push(socket);
     }
     args
 }
 
-/// Which session to show. STARIIE_SESSION names one (created if missing).
+/// Which session to show. RAVELALL_SESSION names one (created if missing).
 /// Otherwise attach to the most recently used session, or create "main" when
 /// the server has none.
 fn session_args(tmux: &PathBuf) -> Vec<String> {
-    if let Ok(name) = std::env::var("STARIIE_SESSION") {
+    if let Ok(name) = std::env::var("RAVELALL_SESSION") {
         return vec!["new-session".into(), "-A".into(), "-s".into(), name];
     }
     let has_sessions = Command::new(tmux)

@@ -82,7 +82,7 @@ term.attachCustomKeyEventHandler((e) => {
 function fatal(message: unknown) {
   term.dispose();
   host.className = "fatal";
-  host.textContent = `stariie could not start tmux.\n\n${message}`;
+  host.textContent = `ravelall could not start tmux.\n\n${message}`;
 }
 
 let lastScreenWidth = 0;
