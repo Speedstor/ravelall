@@ -23,6 +23,8 @@ export interface TmuxPane {
   visible: boolean;
   /** Name the user gave the bird; empty when it goes by the pane title. */
   name: string;
+  /** The session started from the cat, which knows about the others. */
+  ask: boolean;
   title: string;
 }
 

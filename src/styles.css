@@ -255,3 +255,36 @@ body {
 .cat.dragging {
   cursor: grabbing;
 }
+
+/* The "+" that comes out when the cat is clicked. */
+.cat .ask {
+  all: unset;
+  display: none;
+  position: absolute;
+  right: 100%;
+  top: 9px;
+  margin: 0 4px;
+  width: 20px;
+  height: 20px;
+  border: 1px solid #4a4a56;
+  border-radius: 50%;
+  background: #24242b;
+  color: #ececf1;
+  font: 14px/20px ui-monospace, "SF Mono", Menlo, monospace;
+  text-align: center;
+  cursor: pointer;
+}
+
+.cat .ask:hover {
+  background: #34343d;
+  border-color: #8b8b96;
+}
+
+.cat.listening .ask {
+  display: block;
+}
+
+.cat.ask-right .ask {
+  right: auto;
+  left: 100%;
+}

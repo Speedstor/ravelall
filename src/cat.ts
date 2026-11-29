@@ -2,11 +2,12 @@
 // Each sprite is a 48x36 box, the cat faces left and stands on the bottom
 // edge. Mirror it to face right.
 
-export type CatPose = "sit" | "walk" | "sleep" | "play" | "drag";
+export type CatPose = "sit" | "alert" | "walk" | "sleep" | "play" | "drag";
 
 /** How many frames each pose has. */
 export const CAT_FRAMES: Record<CatPose, number> = {
   sit: 2, // second frame is a blink
+  alert: 2, // sitting up, eyes wide, tail tip flicking: the user clicked it
   walk: 2,
   sleep: 2,
   play: 2,
@@ -42,14 +43,19 @@ function head(x: number, y: number, eye: "open" | "closed" | "wide" = "open"): s
   );
 }
 
-function sit(frame: number): string {
+function sit(frame: number, alert = false): string {
+  const tail = !alert
+    ? "M36 32.5C43 34 46 28 42.5 23.5"
+    : frame === 0
+      ? "M36 32.5C43 34 46.5 27 44 20.5"
+      : "M36 32.5C43 34 45 27 41 21";
   return (
-    limb("M36 32.5C43 34 46 28 42.5 23.5", SHADE, 3) +
+    limb(tail, SHADE, 3) +
     `<path d="M15.5 34.5C13 27 15 18 22 15.5C30 13 39 20 39 28C39 32 37 34.5 34 34.5Z" fill="${FUR}"/>` +
     // Thin lines mark the front leg and the haunch on the one-colour body.
     limb("M21 25V33.5", SHADE, 1) +
     limb("M29.5 34C26.5 29.5 29.5 24.5 35 24", SHADE, 1) +
-    head(16.5, 12.5, frame === 1 ? "closed" : "open")
+    (alert ? head(16.5, 11.3, "wide") : head(16.5, 12.5, frame === 1 ? "closed" : "open"))
   );
 }
 
@@ -105,7 +111,14 @@ function drag(frame: number): string {
   );
 }
 
-const DRAW: Record<CatPose, (frame: number) => string> = { sit, walk, sleep, play, drag };
+const DRAW: Record<CatPose, (frame: number) => string> = {
+  sit,
+  alert: (frame) => sit(frame, true),
+  walk,
+  sleep,
+  play,
+  drag,
+};
 
 /** One frame of the cat as an SVG string. `scale` 1 is 48x36 CSS pixels. */
 export function catSvg(pose: CatPose, frame: number, scale = 1): string {

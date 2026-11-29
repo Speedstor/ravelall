@@ -29,6 +29,7 @@ const EDGE = 4; // the cat keeps this far from the window's sides
 const CAT_STROLL = 28; // px per second
 const CAT_HURRY = 110;
 const CAT_YARD = 1 / 7; // share of the strip, at its right end, the cat wanders in
+const LISTEN_MS = 8000; // how long the cat stays alert after a click
 const CAT_GRIP = { x: 22, y: 4 }; // the scruff, where the pointer holds the cat
 
 interface Bird {
@@ -359,6 +360,14 @@ export function initOverlay(
 
   const catEl = document.createElement("div");
   catEl.className = "cat";
+  const catSprite = document.createElement("div");
+  // Shown beside the cat after a click on it: starts a Claude Code session
+  // that knows about all the others.
+  const askButton = document.createElement("button");
+  askButton.className = "ask";
+  askButton.textContent = "+";
+  askButton.title = "New Claude session that knows about the others";
+  catEl.append(catSprite, askButton);
   layer.append(catEl);
   const cat = {
     x: Math.round(window.innerWidth * (1 - CAT_YARD / 2)),
@@ -368,6 +377,7 @@ export function initOverlay(
     until: performance.now() + 4000, // when the current rest ends
     faceRight: false,
     dragging: false,
+    listeningUntil: 0, // non-zero after a click: alert, with the button out
     last: 0,
     drawn: "",
   };
@@ -424,8 +434,16 @@ export function initOverlay(
     const key = `${pose}${frame}${cat.faceRight}`;
     if (key === cat.drawn) return;
     cat.drawn = key;
-    catEl.innerHTML = catSvg(pose, frame);
-    (catEl.firstElementChild as HTMLElement).style.transform = cat.faceRight ? "scaleX(-1)" : "";
+    catSprite.innerHTML = catSvg(pose, frame);
+    (catSprite.firstElementChild as HTMLElement).style.transform = cat.faceRight ? "scaleX(-1)" : "";
+  }
+
+  /** A click makes the cat alert and brings out the button, for a few seconds. */
+  function listen(on: boolean) {
+    cat.listeningUntil = on ? performance.now() + LISTEN_MS : 0;
+    catEl.classList.toggle("listening", on);
+    // The button goes on the cat's left, unless that is off the window.
+    catEl.classList.toggle("ask-right", cat.x < 40);
   }
 
   /** Advance the cat. Returns true while it is moving and wants another frame. */
@@ -448,6 +466,14 @@ export function initOverlay(
       return true;
     }
     cat.y = floor;
+
+    if (cat.listeningUntil) {
+      if (now < cat.listeningUntil) {
+        drawCat("alert", now); // stays put, whatever else is going on
+        return false;
+      }
+      listen(false);
+    }
 
     const alert = alertSpot();
     let target: number | null = null;
@@ -510,6 +536,7 @@ export function initOverlay(
     if (!cat.dragging) {
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 3) return;
       cat.dragging = true;
+      listen(false);
       catEl.classList.add("dragging");
       // Dragging the cat dismisses the alerts that are up right now.
       for (const id of waitingSince.keys()) dismissed.add(id);
@@ -519,7 +546,12 @@ export function initOverlay(
     drawCat("drag", performance.now());
   });
   const release = () => {
+    const clicked = press !== null && !cat.dragging;
     press = null;
+    if (clicked) {
+      listen(!cat.listeningUntil);
+      wake();
+    }
     if (cat.dragging) {
       cat.dragging = false;
       catEl.classList.remove("dragging");
@@ -530,6 +562,16 @@ export function initOverlay(
     }
     refocus();
   };
+  // The button is inside the cat's element: keep its presses from counting
+  // as presses on the cat.
+  askButton.addEventListener("pointerdown", (e) => e.stopPropagation());
+  askButton.addEventListener("pointerup", (e) => e.stopPropagation());
+  askButton.addEventListener("click", () => {
+    listen(false);
+    void invoke("tmux_ask_window");
+    refocus();
+    wake();
+  });
   catEl.addEventListener("pointerup", release);
   catEl.addEventListener("pointercancel", release);
 

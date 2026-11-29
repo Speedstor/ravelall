@@ -1,8 +1,10 @@
 #!/bin/sh
 # Claude Code hook: records what the agent in this tmux pane is doing, as the
 # pane option @stariie_state (working | waiting | idle), with Claude Code's
-# process id in @stariie_pid so the app can tell when the agent is gone. The
-# stariie app reads both through tmux. Does nothing outside tmux.
+# process id in @stariie_pid so the app can tell when the agent is gone, and
+# the path of the session's transcript in @stariie_transcript so a session
+# started from the cat can look at what this one did. The stariie app reads
+# them through tmux. Does nothing outside tmux.
 #
 # Usage: stariie-hook.sh working|waiting|idle|tool|end
 #   tool  PreToolUse: waiting if the tool asks the user something, else working
@@ -10,10 +12,13 @@
 [ -n "$TMUX_PANE" ] || exit 0
 command -v tmux >/dev/null 2>&1 || exit 0
 
+# The hook input is JSON on stdin.
+input=
+[ -t 0 ] || input=$(cat)
+
 state=$1
 if [ "$state" = tool ]; then
-  # The hook input is JSON on stdin; only the tool name matters here.
-  if grep -Eq '"tool_name"[[:space:]]*:[[:space:]]*"(AskUserQuestion|ExitPlanMode)"'; then
+  if printf %s "$input" | grep -Eq '"tool_name"[[:space:]]*:[[:space:]]*"(AskUserQuestion|ExitPlanMode)"'; then
     state=waiting
   else
     state=working
@@ -32,12 +37,24 @@ agent_pid() {
   echo "$pid"
 }
 
+transcript=$(printf %s "$input" |
+  grep -o '"transcript_path"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 |
+  sed 's/^"transcript_path"[[:space:]]*:[[:space:]]*"//; s/"$//')
+
 case "$state" in
   working|waiting|idle)
-    tmux set-option -p -t "$TMUX_PANE" @stariie_pid "$(agent_pid)" \; \
-         set-option -p -t "$TMUX_PANE" @stariie_state "$state" ;;
+    set -- set-option -p -t "$TMUX_PANE" @stariie_pid "$(agent_pid)" \; \
+           set-option -p -t "$TMUX_PANE" @stariie_state "$state"
+    [ -n "$transcript" ] &&
+      set -- "$@" \; set-option -p -t "$TMUX_PANE" @stariie_transcript "$transcript"
+    # The app sets STARIIE_ASK for the session it starts from the cat.
+    [ -n "$STARIIE_ASK" ] &&
+      set -- "$@" \; set-option -p -t "$TMUX_PANE" @stariie_ask 1
+    tmux "$@" ;;
   end)
     tmux set-option -p -u -t "$TMUX_PANE" @stariie_state \; \
-         set-option -p -u -t "$TMUX_PANE" @stariie_pid ;;
+         set-option -p -u -t "$TMUX_PANE" @stariie_pid \; \
+         set-option -p -u -t "$TMUX_PANE" @stariie_transcript \; \
+         set-option -p -u -t "$TMUX_PANE" @stariie_ask ;;
 esac
 exit 0

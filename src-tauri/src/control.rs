@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,6 +49,15 @@ struct Pane {
     /// Name the user gave the bird, kept as the pane option @stariie_name.
     /// Empty when there is none; the bird then goes by the pane title.
     name: String,
+    /// True for the session started from the cat, which knows about the
+    /// others (pane option @stariie_ask, set by the hooks).
+    ask: bool,
+    /// The agent session's transcript file, recorded by the hooks.
+    #[serde(skip)]
+    transcript: String,
+    /// Working directory of the program in the pane.
+    #[serde(skip)]
+    path: String,
     title: String,
 }
 
@@ -59,7 +69,7 @@ struct TmuxState {
     panes: Vec<Pane>,
 }
 
-const PANE_FORMAT: &str = "#{pane_id}\t#{window_id}\t#{pane_index}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{@stariie_state}\t#{@stariie_pid}\t#{?window_active,#{?window_zoomed_flag,#{pane_active},1},0}\t#{@stariie_name}\t#{pane_title}";
+const PANE_FORMAT: &str = "#{pane_id}\t#{window_id}\t#{pane_index}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{@stariie_state}\t#{@stariie_pid}\t#{?window_active,#{?window_zoomed_flag,#{pane_active},1},0}\t#{@stariie_name}\t#{@stariie_ask}\t#{@stariie_transcript}\t#{pane_current_path}\t#{pane_title}";
 
 /// tmux tells us when this changes for any pane of the session, without the
 /// app polling. The value itself is not used: any change triggers a re-read.
@@ -179,8 +189,8 @@ fn parse_windows(lines: &[String]) -> Option<TmuxState> {
 fn parse_panes(lines: &[String]) -> Vec<Pane> {
     let mut panes = Vec::new();
     for line in lines {
-        let parts: Vec<&str> = line.splitn(12, '\t').collect();
-        let [id, window_id, index, left, top, width, height, agent, pid, visible, name, title] =
+        let parts: Vec<&str> = line.splitn(15, '\t').collect();
+        let [id, window_id, index, left, top, width, height, agent, pid, visible, name, ask, transcript, path, title] =
             parts[..]
         else {
             continue;
@@ -198,6 +208,9 @@ fn parse_panes(lines: &[String]) -> Vec<Pane> {
             agent_pid: pid.parse().ok().filter(|pid| *pid > 1),
             visible: visible == "1",
             name: name.to_string(),
+            ask: ask == "1",
+            transcript: transcript.to_string(),
+            path: path.to_string(),
             title: title.to_string(),
         });
     }
@@ -307,14 +320,19 @@ fn read_loop(
                         &format!("set-option -p -u -t '{pane}' @stariie_state"),
                         Reply::Ignore,
                     );
-                    sender.send(
-                        &format!("set-option -p -u -t '{pane}' @stariie_pid"),
-                        Reply::Ignore,
-                    );
+                    for option in ["@stariie_pid", "@stariie_transcript", "@stariie_ask"] {
+                        sender.send(
+                            &format!("set-option -p -u -t '{pane}' {option}"),
+                            Reply::Ignore,
+                        );
+                    }
                 }
             }
         });
     }
+
+    // What the session index file holds, so it is rewritten only on change.
+    let mut index = String::new();
 
     // The window list waits here for the pane list that follows it.
     let mut windows: Option<TmuxState> = None;
@@ -356,6 +374,13 @@ fn read_loop(
                             .filter(|p| p.agent.is_some() && is_id(&p.id, '%'))
                             .filter_map(|p| Some((p.id.clone(), p.agent_pid?)))
                             .collect();
+                        let text = session_index(&state);
+                        if text != index {
+                            if let Ok(dir) = files_dir(&app) {
+                                let _ = std::fs::write(dir.join(index_name()), &text);
+                            }
+                            index = text;
+                        }
                         let _ = app.emit("tmux-state", state);
                     }
                 }
@@ -469,6 +494,147 @@ pub fn tmux_name_bird(
     Ok(())
 }
 
+// ---- the session started from the cat ----
+
+/// Where the app keeps the files that session reads. Created if missing.
+fn files_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+// File names carry the app's process id, so two running copies of the app
+// (say a development build beside the installed one) do not share them.
+fn index_name() -> String {
+    format!("sessions-{}.md", std::process::id())
+}
+fn prompt_name() -> String {
+    format!("ask-prompt-{}.md", std::process::id())
+}
+fn launcher_name() -> String {
+    format!("ask-{}.sh", std::process::id())
+}
+
+/// The name a bird goes by: the user's name for it, else the pane title
+/// without the status glyph Claude Code puts in front.
+fn bird_name(pane: &Pane) -> &str {
+    if !pane.name.is_empty() {
+        return &pane.name;
+    }
+    let title = pane.title.trim_start_matches(|c: char| !c.is_alphanumeric());
+    if title.is_empty() {
+        pane.title.trim()
+    } else {
+        title.trim()
+    }
+}
+
+/// The list of agent sessions, as the text of the index file.
+fn session_index(state: &TmuxState) -> String {
+    let mut text = format!(
+        "# Claude Code sessions in tmux session \"{}\"\n\n\
+         The stariie app rewrites this file whenever something changes.\n",
+        state.session_name
+    );
+    let mut any = false;
+    for pane in state.panes.iter().filter(|p| !p.ask) {
+        let Some(agent) = &pane.agent else { continue };
+        any = true;
+        let window = state
+            .windows
+            .iter()
+            .find(|w| w.id == pane.window_id)
+            .map(|w| format!("{} {}", w.index, w.name))
+            .unwrap_or_default();
+        let agent = if agent == "waiting" { "waiting on the user" } else { agent };
+        text.push_str(&format!(
+            "\n## {}\n- state: {agent}\n- tmux window: {window} (pane {})\n- folder: {}\n- transcript: {}\n",
+            bird_name(pane),
+            pane.id,
+            pane.path,
+            if pane.transcript.is_empty() { "not known yet" } else { &pane.transcript },
+        ));
+    }
+    if !any {
+        text.push_str("\nNo sessions are running.\n");
+    }
+    text
+}
+
+/// Quote for a POSIX shell, and for tmux's command parser, which treats
+/// single quotes the same way.
+fn quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// Open a new tmux window running a Claude Code session that knows about the
+/// other sessions: it is pointed at the index file and may read their
+/// transcripts. It can read and search files and nothing else.
+#[tauri::command]
+pub fn tmux_ask_window(app: AppHandle, state: State<'_, ControlState>) -> Result<(), String> {
+    let dir = files_dir(&app)?;
+    let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
+    let index = dir.join(index_name());
+    let prompt = dir.join(prompt_name());
+    let launcher = dir.join(launcher_name());
+    let transcripts = format!("{home}/.claude/projects");
+
+    std::fs::write(
+        &prompt,
+        format!(
+            "You were started from the stariie app to answer questions about the other \
+             Claude Code sessions running in this tmux session.\n\n\
+             The file {index} lists them: name, state, folder and transcript path. The app \
+             keeps it up to date, so read it again whenever the current state matters. The \
+             user refers to sessions by those names, often loosely.\n\n\
+             A transcript is a JSONL file with one message or tool call per line, and can be \
+             very large. Open one only when a question needs what that session did, and then \
+             search it or read its end before reading more. You cannot change anything; you \
+             can read and search files.\n",
+            index = index.display()
+        ),
+    )
+    .map_err(|e| format!("{}: {e}", prompt.display()))?;
+
+    std::fs::write(
+        &launcher,
+        format!(
+            "#!/bin/sh\n\
+             # Written by the stariie app: the session started from the cat.\n\
+             STARIIE_ASK=1 exec claude -n ask \\\n  \
+             --append-system-prompt-file {} \\\n  \
+             --tools Read,Grep,Glob --allowedTools Read,Grep,Glob \\\n  \
+             --add-dir {} {}\n",
+            quote(&prompt.to_string_lossy()),
+            quote(&dir.to_string_lossy()),
+            quote(&transcripts),
+        ),
+    )
+    .map_err(|e| format!("{}: {e}", launcher.display()))?;
+
+    // Through the user's login shell, so that `claude` is found the same way
+    // as when they type it.
+    let inner = format!("exec sh {}", quote(&launcher.to_string_lossy()));
+    let outer = format!("exec \"${{SHELL:-/bin/sh}}\" -lic {}", quote(&inner));
+    // It runs in ~/storage/claude (the user's choice), or the folder named by
+    // STARIIE_ASK_DIR. If that folder is missing, the app's own folder, where
+    // the index file is, stands in.
+    let folder = std::env::var("STARIIE_ASK_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(&home).join("storage/claude"));
+    let folder = if folder.is_dir() { folder } else { dir.clone() };
+    let command = format!(
+        "new-window -n ask -c {} {}",
+        quote(&folder.to_string_lossy()),
+        quote(&outer)
+    );
+
+    let control = state.control.lock().unwrap();
+    let control = control.as_ref().ok_or("control client not running")?;
+    control.sender.lock().unwrap().send(&command, Reply::Ignore);
+    Ok(())
+}
+
 /// Called when the app quits: stop the control client.
 pub fn shutdown(app: &AppHandle) {
     let state = app.state::<ControlState>();
@@ -481,5 +647,10 @@ pub fn shutdown(app: &AppHandle) {
         }
         let _ = control.child.kill();
         let _ = control.child.wait();
+    }
+    if let Ok(dir) = app.path().app_cache_dir() {
+        for name in [index_name(), prompt_name(), launcher_name()] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
     }
 }
