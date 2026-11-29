@@ -1,7 +1,7 @@
 :root {
   --bg: #16161a;
   --perch-height: 48px;
-  --tabbar-height: 28px;
+  --tabbar-height: 20px;
   --amber: #ffb000;
 }
 
@@ -46,9 +46,9 @@ body {
   border-top: 1px solid #2a2a31;
   display: flex;
   align-items: stretch;
-  gap: 2px;
-  padding: 0 6px;
-  font: 12px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  gap: 1px;
+  padding: 0 4px;
+  font: 9.5px/1 ui-monospace, "SF Mono", Menlo, monospace;
   color: #8b8b96;
   user-select: none;
   -webkit-user-select: none;
@@ -57,7 +57,7 @@ body {
 
 #tabbar .session {
   align-self: center;
-  padding: 0 10px 0 4px;
+  padding: 0 6px 0 2px;
   color: #6c6c78;
 }
 
@@ -72,10 +72,10 @@ body {
   all: unset;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
+  gap: 4px;
+  padding: 0 6px;
   white-space: nowrap;
-  border-top: 2px solid transparent;
+  border-top: 1px solid transparent;
 }
 
 #tabbar .tab:hover {
@@ -100,7 +100,7 @@ body {
 }
 
 #tabbar .tab.add {
-  padding: 0 8px;
+  padding: 0 5px;
 }
 
 /* Amber is reserved for "needs you". */
@@ -117,13 +117,13 @@ body {
 #tabbar .count {
   margin-left: auto;
   align-self: center;
-  padding: 0 6px;
+  padding: 0 4px;
   white-space: nowrap;
 }
 
 #tabbar .clock {
   align-self: center;
-  padding: 0 4px 0 10px;
+  padding: 0 2px 0 6px;
   white-space: nowrap;
 }
 
