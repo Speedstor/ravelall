@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>stariie sprites</title>
+    <!-- Development page: every bird pose and frame. Open it from the dev
+         server at /sprites.html. It is not part of the built app. -->
+    <style>
+      body {
+        margin: 0;
+        padding: 20px 24px;
+        background: #16161a;
+        color: #8b8b96;
+        font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+      }
+      h2 {
+        margin: 22px 0 8px;
+        font-size: 12px;
+        font-weight: normal;
+        color: #ececf1;
+      }
+      h2:first-child {
+        margin-top: 0;
+      }
+      .row {
+        display: flex;
+        gap: 22px;
+        align-items: flex-end;
+        flex-wrap: wrap;
+      }
+      .cell {
+        text-align: center;
+      }
+      .cell svg {
+        display: block;
+        margin: 0 auto 4px;
+        border-bottom: 1px solid #2a2a31;
+      }
+      .light {
+        background: #e9e9ee;
+        padding: 10px 14px 6px;
+        color: #55555f;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="sheet"></div>
+    <script type="module">
+      import { BIRD_FRAMES, birdSvg, blackCrow } from "/src/birds.ts";
+      import { CAT_FRAMES, catSvg } from "/src/cat.ts";
+
+      const COLOURS = ["#c5cad6", "#6cb6ff", "#7ee787", "#ff8fc7", "#b392f0", "#4fd6be"];
+      const POSES = Object.keys(BIRD_FRAMES);
+      const sheet = document.getElementById("sheet");
+      const animated = [];
+
+      function heading(text) {
+        const h = document.createElement("h2");
+        h.textContent = text;
+        sheet.append(h);
+      }
+      function row(className = "row") {
+        const r = document.createElement("div");
+        r.className = className;
+        sheet.append(r);
+        return r;
+      }
+      function cell(parent, svg, label) {
+        const c = document.createElement("div");
+        c.className = "cell";
+        c.innerHTML = svg + `<span></span>`;
+        c.lastChild.textContent = label;
+        parent.append(c);
+        return c;
+      }
+
+      for (const [name, make] of [["black crow", blackCrow]]) {
+        heading(`${name} · every frame at 4x`);
+        const frames = row();
+        for (const pose of POSES) {
+          for (let f = 0; f < BIRD_FRAMES[pose]; f++) {
+            cell(frames, birdSvg(pose, f, make(COLOURS[1]), 4), `${pose} ${f}`);
+          }
+        }
+        heading(`${name} · real size, animated, one per colour`);
+        const live = row();
+        COLOURS.forEach((colour, i) => {
+          const pose = POSES[1 + (i % (POSES.length - 1))];
+          const c = cell(live, "", pose);
+          animated.push({ c, draw: (t) => birdSvg(pose, t, make(colour), 1) });
+        });
+        const light = row("row light");
+        for (const pose of POSES) cell(light, birdSvg(pose, 1, make(COLOURS[1]), 1), pose);
+      }
+
+      heading("cat · every frame at 4x");
+      const catFrames = row();
+      for (const pose of Object.keys(CAT_FRAMES)) {
+        for (let f = 0; f < CAT_FRAMES[pose]; f++) cell(catFrames, catSvg(pose, f, 4), `${pose} ${f}`);
+      }
+      heading("cat · real size, animated, beside a crow");
+      const catLive = row();
+      for (const pose of Object.keys(CAT_FRAMES)) {
+        animated.push({ c: cell(catLive, "", pose), draw: (t) => catSvg(pose, t, 1) });
+      }
+      cell(catLive, birdSvg("stand", 0, blackCrow(COLOURS[2]), 1), "crow");
+
+      // Stopped with ?still, for screenshots of a fixed frame (?still=1 is frame 1).
+      const still = new URLSearchParams(location.search).get("still");
+      let tick = Number(still) || 0;
+      function draw() {
+        for (const { c, draw } of animated) {
+          c.querySelector("svg")?.remove();
+          c.insertAdjacentHTML("afterbegin", draw(tick));
+        }
+        tick++;
+      }
+      draw();
+      if (still === null) setInterval(draw, 320);
+    </script>
+  </body>
+</html>

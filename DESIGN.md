@@ -1,6 +1,6 @@
 # Cat and birds over tmux: design decisions
 
-Status: design agreed in conversation on 2026-11-28. Build steps 1 (terminal showing tmux), 2 (control client and own tab bar) and 3 (hooks and agent states) exist as of 2026-11-28; step 4 (birds and cat) is not built. Sketch: https://claude.ai/artifact/Rpzuf4uMSbj9Y7sevDqumL
+Status: design agreed in conversation on 2026-11-28. Build steps 1 (terminal showing tmux), 2 (control client and own tab bar) and 3 (hooks and agent states) exist as of 2026-11-28; step 4 (birds and cat) is not built, but the bird and cat sprites are drawn (`src/birds.ts`, `src/cat.ts`, preview at `/sprites.html` on the dev server). Sketch: https://claude.ai/artifact/Rpzuf4uMSbj9Y7sevDqumL
 
 ## Idea
 
@@ -17,6 +17,8 @@ A terminal window running tmux, with small characters drawn over it that show wh
   - waiting on the user: hopping, with `!`
   - idle: asleep, with `zz`
 - Size about 40x32 px, drawn as vector shapes in code so they export at any pixel density.
+- The birds are crows (added 2026-11-28), drawn from the reference photos credited below. Sprites exist for standing, pecking, hopping, sleeping and flying, the last for moving between a tab and a pane.
+- The crow is all black and carries its instance colour on its beak and feet (decided 2026-11-28, over a hooded crow with the colour on its vest).
 
 ## Where birds sit
 
@@ -29,12 +31,12 @@ A terminal window running tmux, with small characters drawn over it that show wh
 
 ## Nothing may cover the Claude Code input box
 
-- A perch strip about 80 px tall sits between the terminal and the tab bar. Tab birds and the cat live there.
+- A perch strip 48 px tall sits between the terminal and the tab bar. Tab birds and the cat live there. Changed 2026-11-28 from 80 px, which left too much empty space.
 - Pane birds sit inside their own pane's top corner, not on the border, so they never cover the pane above.
 
 ## Cat
 
-- Pixel cat (16x12 grid, drawn at 96x72 px) for now. Not the tiny-roommate sprite sheets.
+- The cat is 48x36 px, so it fits the 48 px strip, and is drawn as vector shapes in the same flat style as the crows (decided 2026-11-28; replaces the earlier 96x72 pixel cat). It is cream, never amber. Sprites exist in `src/cat.ts` for sitting, walking, sleeping, playing and being dragged. Not the tiny-roommate sprite sheets.
 - Free-form the rest of the time: wanders, sleeps, plays, can be dragged.
 - When a bird starts waiting, the cat breaks off, walks over and sits: beside the bird if its window is hidden, on that window's tab if the window is open.
 - The cat always stays on the bottom bar. It never goes up to a pane.
@@ -65,7 +67,6 @@ Build order: terminal showing tmux; control client and own tab bar; hooks and bi
 ## Open questions
 
 - How colours are assigned and kept stable per instance, and how many distinct colours are needed.
-- Cat frames beyond the one sitting pose: walk, sleep, play, drag.
 - Name tags with Claude Code's titles: they can be long and they change during a session, so tags need a length cap and the tab width will shift as they change. A name the user sets by hand may be overwritten by Claude Code's next title update.
 
 ## Verified 2026-11-28 (tmux 3.8, throwaway server)
@@ -102,6 +103,14 @@ Known gaps:
 ## Not yet verified
 
 - The sketch was never opened to check its rendering.
+
+## Reference photos for the crow sprites
+
+The sprites are drawn by hand in code; no photo is included in the app.
+
+- https://www.pexels.com/photo/black-bird-in-close-up-shot-14619207/
+- https://www.pexels.com/photo/hooded-crow-posing-in-autumn-forest-40458564/
+- https://www.pexels.com/photo/flying-crow-with-food-in-urban-park-30510408/
 
 ## From the tiny-roommate code review
 
