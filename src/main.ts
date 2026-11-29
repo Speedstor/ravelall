@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
@@ -14,6 +15,8 @@ const term = new Terminal({
   fontSize: 13,
   cursorBlink: true,
   macOptionIsMeta: true,
+  // tmux has the mouse when `mouse on` is set; Option+drag selects natively.
+  macOptionClickForcesSelection: true,
   scrollback: 0, // tmux owns scrollback (copy mode)
   allowProposedApi: true,
   theme: { background: "#16161a" },
@@ -33,6 +36,22 @@ try {
 }
 
 fit.fit();
+
+// OSC 52: tmux sends copied text this way (set-clipboard), so that a copy in
+// copy mode or with the mouse lands on the system clipboard. Only writing is
+// supported; a program asking to read the clipboard ("?") is ignored.
+term.parser.registerOscHandler(52, (data) => {
+  const payload = data.slice(data.indexOf(";") + 1);
+  if (payload && payload !== "?") {
+    try {
+      const bytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
+      void writeText(new TextDecoder().decode(bytes));
+    } catch {
+      // Not valid base64: ignore.
+    }
+  }
+  return true;
+});
 
 // Text size: Cmd+minus smaller, Cmd+plus larger, Cmd+0 back to default.
 // The choice is remembered between launches.

@@ -2,6 +2,7 @@
   --bg: #16161a;
   --perch-height: 80px;
   --tabbar-height: 28px;
+  --amber: #ffb000;
 }
 
 html,
@@ -89,6 +90,32 @@ body {
 
 #tabbar .tab.add {
   padding: 0 8px;
+}
+
+/* Amber is reserved for "needs you". */
+#tabbar .tab.waiting {
+  color: #16161a;
+  background: var(--amber);
+  border-top-color: var(--amber);
+}
+
+#tabbar .tab.waiting .index {
+  color: #5c4300;
+}
+
+#tabbar .agent.idle {
+  opacity: 0.6;
+}
+
+#tabbar .count {
+  margin-left: auto;
+  align-self: center;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+#tabbar .count.waiting {
+  color: var(--amber);
 }
 
 .fatal {

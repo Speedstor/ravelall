@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -25,18 +26,45 @@ struct Window {
     name: String,
 }
 
+/// Pane position and size are in terminal cells, relative to the window.
+#[derive(Clone, Serialize)]
+struct Pane {
+    id: String,
+    window_id: String,
+    index: u32,
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+    /// "working", "waiting" or "idle" when a coding agent runs in the pane.
+    /// Set by the agent's hooks as the pane option @stariie_state.
+    agent: Option<String>,
+    /// Process id of the agent, recorded by the same hooks.
+    #[serde(skip)]
+    agent_pid: Option<i32>,
+    title: String,
+}
+
 #[derive(Clone, Serialize)]
 struct TmuxState {
     session_id: String,
     session_name: String,
     windows: Vec<Window>,
+    panes: Vec<Pane>,
 }
+
+const PANE_FORMAT: &str = "#{pane_id}\t#{window_id}\t#{pane_index}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{@stariie_state}\t#{@stariie_pid}\t#{pane_title}";
+
+/// tmux tells us when this changes for any pane of the session, without the
+/// app polling. The value itself is not used: any change triggers a re-read.
+const SUBSCRIPTION: &str = "stariie:%*:#{@stariie_state} #{pane_title}";
 
 /// What to do with the reply to a command we sent. tmux answers commands in
 /// the order they were sent, so a queue is enough to match them up.
 enum Reply {
     Ignore,
     Windows,
+    Panes,
 }
 
 struct Sender {
@@ -119,6 +147,7 @@ fn parse_windows(lines: &[String]) -> Option<TmuxState> {
             session_id: session_id.to_string(),
             session_name: session_name.to_string(),
             windows: Vec::new(),
+            panes: Vec::new(),
         });
         state.windows.push(Window {
             id: id.to_string(),
@@ -128,6 +157,30 @@ fn parse_windows(lines: &[String]) -> Option<TmuxState> {
         });
     }
     state
+}
+
+fn parse_panes(lines: &[String]) -> Vec<Pane> {
+    let mut panes = Vec::new();
+    for line in lines {
+        let parts: Vec<&str> = line.splitn(10, '\t').collect();
+        let [id, window_id, index, left, top, width, height, agent, pid, title] = parts[..] else {
+            continue;
+        };
+        let number = |text: &str| text.parse().unwrap_or(0);
+        panes.push(Pane {
+            id: id.to_string(),
+            window_id: window_id.to_string(),
+            index: number(index),
+            left: number(left),
+            top: number(top),
+            width: number(width),
+            height: number(height),
+            agent: matches!(agent, "working" | "waiting" | "idle").then(|| agent.to_string()),
+            agent_pid: pid.parse().ok().filter(|pid| *pid > 1),
+            title: title.to_string(),
+        });
+    }
+    panes
 }
 
 /// Start the control client for the session the PTY client (process `pid`)
@@ -179,11 +232,15 @@ fn spawn_control(app: &AppHandle, pty_client: String, session_id: &str) -> Resul
     Ok(())
 }
 
-fn request_windows(sender: &Mutex<Sender>) {
-    sender.lock().unwrap().send(
+/// Ask for the session's windows and panes. The two replies arrive in this
+/// order and are sent to the webview together.
+fn request_state(sender: &Mutex<Sender>) {
+    let mut sender = sender.lock().unwrap();
+    sender.send(
         &format!("list-windows -F '{WINDOW_FORMAT}'"),
         Reply::Windows,
     );
+    sender.send(&format!("list-panes -s -F '{PANE_FORMAT}'"), Reply::Panes);
 }
 
 fn read_loop(
@@ -192,7 +249,46 @@ fn read_loop(
     sender: Arc<Mutex<Sender>>,
     pty_client: String,
 ) {
-    request_windows(&sender);
+    sender
+        .lock()
+        .unwrap()
+        .send(&format!("refresh-client -B '{SUBSCRIPTION}'"), Reply::Ignore);
+    request_state(&sender);
+
+    // Agents that end without their SessionEnd hook (killed, crashed) leave
+    // their state on the pane. A watcher thread clears it once the recorded
+    // process is gone.
+    let agents: Arc<Mutex<Vec<(String, i32)>>> = Arc::default();
+    let running = Arc::new(AtomicBool::new(true));
+    {
+        let (agents, running, sender) = (agents.clone(), running.clone(), sender.clone());
+        std::thread::spawn(move || {
+            while running.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_secs(3));
+                let gone: Vec<String> = agents
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, pid)| !process_exists(*pid))
+                    .map(|(pane, _)| pane.clone())
+                    .collect();
+                for pane in gone {
+                    let mut sender = sender.lock().unwrap();
+                    sender.send(
+                        &format!("set-option -p -u -t '{pane}' @stariie_state"),
+                        Reply::Ignore,
+                    );
+                    sender.send(
+                        &format!("set-option -p -u -t '{pane}' @stariie_pid"),
+                        Reply::Ignore,
+                    );
+                }
+            }
+        });
+    }
+
+    // The window list waits here for the pane list that follows it.
+    let mut windows: Option<TmuxState> = None;
 
     // Some(..) while inside a %begin ... %end block: whether the block answers
     // one of our own commands, and the lines collected so far.
@@ -220,10 +316,21 @@ fn read_loop(
                 continue;
             }
             let reply = sender.lock().unwrap().pending.pop_front();
-            if let (Some(Reply::Windows), true) = (reply, ended) {
-                if let Some(state) = parse_windows(&lines) {
-                    let _ = app.emit("tmux-state", state);
+            match reply {
+                Some(Reply::Windows) if ended => windows = parse_windows(&lines),
+                Some(Reply::Panes) if ended => {
+                    if let Some(mut state) = windows.take() {
+                        state.panes = parse_panes(&lines);
+                        *agents.lock().unwrap() = state
+                            .panes
+                            .iter()
+                            .filter(|p| p.agent.is_some() && is_id(&p.id, '%'))
+                            .filter_map(|p| Some((p.id.clone(), p.agent_pid?)))
+                            .collect();
+                        let _ = app.emit("tmux-state", state);
+                    }
                 }
+                _ => {}
             }
             continue;
         }
@@ -254,11 +361,21 @@ fn read_loop(
             | "%window-add"
             | "%window-close"
             | "%window-renamed"
-            | "%unlinked-window-close" => request_windows(&sender),
+            | "%unlinked-window-close"
+            | "%layout-change"
+            | "%subscription-changed" => request_state(&sender),
             "%exit" => break,
             _ => {}
         }
     }
+    running.store(false, Ordering::Relaxed);
+}
+
+fn process_exists(pid: i32) -> bool {
+    // Signal 0 checks for existence without sending anything. A process we
+    // may not signal (EPERM) still exists.
+    let signalled = unsafe { libc::kill(pid, 0) == 0 };
+    signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// True for tmux ids such as `@12` (windows) or `$3` (sessions).

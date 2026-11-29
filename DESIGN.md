@@ -1,6 +1,6 @@
 # Cat and birds over tmux: design decisions
 
-Status: design agreed in conversation on 2026-11-28. Build steps 1 (terminal showing tmux) and 2 (control client and own tab bar) exist as of 2026-11-28; steps 3 and 4 are not built. Sketch: https://claude.ai/artifact/Rpzuf4uMSbj9Y7sevDqumL
+Status: design agreed in conversation on 2026-11-28. Build steps 1 (terminal showing tmux), 2 (control client and own tab bar) and 3 (hooks and agent states) exist as of 2026-11-28; step 4 (birds and cat) is not built. Sketch: https://claude.ai/artifact/Rpzuf4uMSbj9Y7sevDqumL
 
 ## Idea
 
@@ -51,8 +51,8 @@ Proposed shape, a Tauri app:
 - Rust backend
   - PTY client: runs `tmux attach` in a pseudo-terminal and passes bytes both ways to xterm.js.
   - Control client: a second tmux client in control mode (`tmux -C attach`), with client flags so it neither affects window size nor receives pane output. It reports window and layout changes, answers queries (window list, pane positions, pane titles) and runs commands (select a window when a tab is clicked, rename a pane).
-  - Hook listener: a local socket that Claude Code hooks write to, with the pane id and the event.
-  - State store: one record per pane (window, position, title, agent state, colour), pushed to the window on change.
+  - Agent state (changed 2026-11-28, replaces the proposed hook listener socket): Claude Code hooks run `hooks/stariie-hook.sh`, which stores the state as the tmux pane option `@stariie_state` on the pane named by `TMUX_PANE`. The control client subscribes to that option and the pane title. Reasons: the state lives in tmux, so it survives an app restart, and there is no socket to find or keep alive. Cost: tmux checks subscriptions about once a second, so a change can take up to a second to show.
+  - State store: the control client re-reads the window and pane lists on every change (window, position, size, title, agent state per pane) and pushes them to the window.
 - App window (webview)
   - One xterm.js instance showing tmux as usual. It gets the window height minus the strip and bar.
   - An overlay above xterm.js for pane-corner birds, placed from pane cell coordinates times cell size.
@@ -78,10 +78,29 @@ Build order: terminal showing tmux; control client and own tab bar; hooks and bi
 - Window events (`%window-add`, `%window-renamed`, `%session-window-changed`) arrive on the same client. `list-panes -a -F` returns `pane_left`, `pane_top`, `pane_width`, `pane_height` per pane for the overlay.
 - `TMUX_PANE` is set in each pane's shell, and a command run by Claude Code's Bash tool inside tmux sees it (`%20` in the session that checked). Hooks are child processes of the same Claude Code process, so they should see it too; not yet checked from an actual hook.
 
+## Hook-to-state mapping (verified 2026-11-28, Claude Code 2.1.332)
+
+Settings example: `hooks/claude-settings.example.json`.
+
+- idle: SessionStart, Stop, StopFailure, Notification `idle_prompt`.
+- working: UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionDenied, ElicitationResult.
+- waiting: PermissionRequest, Elicitation, Notification `permission_prompt` and the elicitation dialogs, and PreToolUse when the tool is AskUserQuestion or ExitPlanMode.
+- removed: SessionEnd.
+
+Checked with real sessions in a tmux pane: `TMUX_PANE` is available inside hooks, and a session went unset, idle, working, waiting (AskUserQuestion), working, idle, unset.
+
+Killed or crashed agents: the hook also records Claude Code's process id as `@stariie_pid`. The app checks every 3 seconds and removes the state once that process is gone.
+
+Install with `npm run install-hooks` (writes `~/.claude/settings.json`, keeps a backup beside it); `npm run remove-hooks` takes them out.
+
+Known gaps:
+
+- Stop does not fire when the user interrupts, so the pane stays "working" until the next prompt or the `idle_prompt` notification about a minute later.
+- Nothing fires when the user approves a permission prompt, so the pane stays "waiting" until the tool finishes.
+- A real permission prompt (PermissionRequest) was not exercised; the test machine runs in auto mode.
+
 ## Not yet verified
 
-- `TMUX_PANE` from inside a real Claude Code hook (see above; expected to work).
-- The exact hook-to-state mapping. Intended: tool-use events mean working, the Notification event means waiting, Stop means idle. Likely additions: UserPromptSubmit means working (the agent thinks before its first tool call), SessionStart and SessionEnd create and remove the bird.
 - The sketch was never opened to check its rendering.
 
 ## From the tiny-roommate code review
