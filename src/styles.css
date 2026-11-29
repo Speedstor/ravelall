@@ -424,8 +424,10 @@ body.remote .cat .ask {
   bottom: calc(var(--perch-height) + var(--tabbar-height) + 12px);
   transform: translateX(-50%);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 4px 10px;
   max-width: calc(100% - 24px);
   padding: 4px 6px 4px 10px;
   border: 1px solid #4a4a56;
@@ -434,6 +436,18 @@ body.remote .cat .ask {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
   font: 11px/20px ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
   color: #c8c8d0;
+}
+
+/* Several lines when there is detail to show, as before installing hooks. */
+.ended span {
+  flex: 1 1 auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ended div {
+  display: flex;
+  gap: 6px;
 }
 
 .ended button {

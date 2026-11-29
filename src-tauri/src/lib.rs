@@ -1,4 +1,5 @@
 mod control;
+mod hooks;
 mod pty;
 mod target;
 
@@ -14,6 +15,8 @@ pub fn run() {
             pty::pty_resize,
             pty::app_quit,
             target::ssh_hosts,
+            hooks::hooks_status,
+            hooks::hooks_install,
             control::tmux_select_window,
             control::tmux_new_window,
             control::tmux_name_bird,

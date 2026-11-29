@@ -241,6 +241,26 @@ impl Target {
         }
     }
 
+    /// A process that runs a POSIX shell script on the target. Over SSH it
+    /// goes through the terminal's connection, like `tmux_command`.
+    pub fn shell_command(&self, script: &str) -> Result<Command, String> {
+        match self {
+            Target::Local => {
+                let mut cmd = Command::new("sh");
+                cmd.args(["-c", script]);
+                Ok(cmd)
+            }
+            Target::Ssh { host } => {
+                self.check()?;
+                let mut cmd = Command::new(ssh_bin()?);
+                cmd.args(ssh_args(host, Role::Through));
+                cmd.args(["sh", "-c"]);
+                cmd.arg(quote(script));
+                Ok(cmd)
+            }
+        }
+    }
+
     /// The tmux client that runs in the app's pseudo-terminal. `session`
     /// names a session (created if missing); without it the client attaches
     /// to the most recently used session, or creates "main" when the server

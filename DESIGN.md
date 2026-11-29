@@ -105,7 +105,8 @@ Not yet confirmed by the user; built in one pass with the choices below.
 - tmux on the other machine must be 3.2 or newer. An older one still shows in the terminal; the bar says it is too old for birds.
 - Not over SSH yet: the session started from the cat (its files would have to be on the other machine), so the "+" beside the cat is hidden.
 - Hooks on the other machine: `npm run install-hooks -- --ssh <host>` copies the hook script to `~/.local/share/ravelall/` there and edits that machine's `~/.claude/settings.json`.
-- Changing Claude Code's hooks always asks first (decided by the user 2026-11-29): the installer prints the file, what it adds and removes and where the backup goes, and writes only after a yes (`--yes` skips the question for scripts). The app itself never edits hooks. If it ever offers to, it must ask in the same way.
+- Changing Claude Code's hooks always asks first (decided by the user 2026-11-29): the installer prints the file, what it adds and removes and where the backup goes, and writes only after a yes (`--yes` skips the question for scripts). The app never edits hooks unasked.
+- The app's own prompt (asked for by the user 2026-11-29, `src-tauri/src/hooks.rs`): once the control client is up, the app checks the machine tmux runs on. If a hook the birds need is missing there, a panel says which settings file changes, how many events get a hook, where the script goes and where the backup is kept, with Install, Not now and Don't ask again. Where the hooks are in place nothing shows; hooks installed from the terminal, with the script in the repo, count as in place. Installing again changes nothing. It asks at most once per machine per launch; Don't ask again is remembered per machine. The app puts the script at `~/.local/share/ravelall/ravelall-hook.sh` on that machine. Not available for a local Windows machine yet.
 
 Known gaps:
 

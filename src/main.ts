@@ -6,7 +6,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
-import { hideEnded, saveConnection, savedConnection, showEnded, type Connection } from "./connect";
+import { hideEnded, offerHooks, saveConnection, savedConnection, showEnded, type Connection } from "./connect";
 import { initOverlay } from "./overlay";
 import type { TmuxState } from "./state";
 import { initTabBar } from "./tabbar";
@@ -114,6 +114,8 @@ async function start() {
     // Tabs first: the overlay places perched birds from the tabs' positions.
     renderTabs(event.payload);
     overlay.update(event.payload);
+    // The control client is up, so the machine can be asked about its hooks.
+    void offerHooks(event.payload.host);
   });
 
   await listen<string>("tmux-notice", (event) => tabBar.notice(event.payload));

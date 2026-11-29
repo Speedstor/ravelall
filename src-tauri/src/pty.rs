@@ -25,6 +25,14 @@ pub struct PtyState {
     /// Bumped on every start, so a replaced client's reader thread knows it
     /// is stale and must not quit the app when its tmux client goes away.
     generation: Arc<AtomicU64>,
+    /// Where the tmux shown now runs.
+    target: Mutex<Target>,
+}
+
+impl PtyState {
+    pub fn target(&self) -> Target {
+        self.target.lock().unwrap().clone()
+    }
 }
 
 /// Sent to the window when a remote terminal client ends: the user detached,
@@ -114,6 +122,7 @@ pub fn pty_start(
     }
 
     let cmd = target.terminal_command(session.as_deref())?;
+    *state.target.lock().unwrap() = target.clone();
     let pair = native_pty_system()
         .openpty(pty_size(cols, rows))
         .map_err(|e| format!("openpty failed: {e}"))?;

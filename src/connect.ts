@@ -111,6 +111,60 @@ export async function togglePicker(
   open = { el, close };
 }
 
+/** What the app says about Claude Code's hooks on the machine shown. */
+interface HooksStatus {
+  installed: boolean;
+  host: string;
+  settings: string;
+  script: string;
+  events: number;
+  replaces: number;
+  backup: boolean;
+}
+
+const declinedKey = (host: string) => `hooks-declined:${host}`;
+const asked = new Set<string>(); // machines asked about since launch
+
+/**
+ * Birds need Claude Code's hooks on the machine tmux runs on. If they are
+ * missing there, say what installing would change and ask. Nothing is
+ * written without a yes. Where the hooks are already in place this does
+ * nothing, and it asks at most once per machine per launch; "Don't ask
+ * again" is remembered for that machine.
+ */
+export async function offerHooks(host: string) {
+  if (asked.has(host) || localStorage.getItem(declinedKey(host))) return;
+  asked.add(host);
+  let status: HooksStatus;
+  try {
+    status = await invoke<HooksStatus>("hooks_status");
+  } catch {
+    return; // cannot tell (no settings access, unsupported system): do not ask
+  }
+  if (status.installed || status.host !== host) return;
+  const place = host || "this computer";
+  const lines = [
+    `Birds need Claude Code hooks on ${place}. Install them?`,
+    `Adds a hook for ${status.events} events to ${status.settings}` +
+      (status.replaces ? `, replacing ${status.replaces} earlier ravelall entries` : "") +
+      "; every other setting stays.",
+    `Puts the hook script at ${status.script}.`,
+  ];
+  if (status.backup) lines.push(`Keeps the current settings as ${status.settings}.ravelall-backup.`);
+  showEnded(lines.join("\n"), [
+    [
+      "Install",
+      () =>
+        void invoke<HooksStatus>("hooks_install").then(
+          () => showEnded(`Hooks installed on ${place}. Claude Code sessions started from now on show as birds.`, [["OK", () => {}]]),
+          (e) => showEnded(`Could not install the hooks: ${e}`, [["OK", () => {}]]),
+        ),
+    ],
+    ["Not now", () => {}],
+    ["Don't ask again", () => localStorage.setItem(declinedKey(host), "1")],
+  ]);
+}
+
 let ended: HTMLElement | null = null;
 
 export function hideEnded() {
@@ -128,7 +182,8 @@ export function showEnded(message: string, actions: [label: string, run: () => v
   el.className = "ended";
   const text = document.createElement("span");
   text.textContent = message;
-  el.append(text);
+  const buttons = document.createElement("div");
+  el.append(text, buttons);
   for (const [label, run] of actions) {
     const button = document.createElement("button");
     button.textContent = label;
@@ -136,7 +191,7 @@ export function showEnded(message: string, actions: [label: string, run: () => v
       hideEnded();
       run();
     });
-    el.append(button);
+    buttons.append(button);
   }
   document.body.append(el);
   ended = el;
