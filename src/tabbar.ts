@@ -1,39 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { PERCH_SLOT, type TmuxState } from "./state";
 
-interface TmuxWindow {
-  id: string;
-  index: number;
-  active: boolean;
-  name: string;
-}
-
-type AgentState = "working" | "waiting" | "idle";
-
-interface TmuxPane {
-  id: string;
-  window_id: string;
-  index: number;
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  agent: AgentState | null;
-  title: string;
-}
-
-interface TmuxState {
-  session_id: string;
-  session_name: string;
-  windows: TmuxWindow[];
-  panes: TmuxPane[];
-}
-
-// Stand-ins until the birds are drawn (build step 4).
-const MARK: Record<AgentState, string> = { working: "●", waiting: "!", idle: "z" };
-
-/** Draws the app's own tab bar from the control client's window list. */
-export async function initTabBar(bar: HTMLElement, refocus: () => void) {
+/**
+ * Builds the app's own tab bar. Returns the function that redraws it from the
+ * control client's window list.
+ */
+export function initTabBar(bar: HTMLElement, refocus: () => void): (state: TmuxState) => void {
   // Clicking the bar must not take keyboard focus away from the terminal.
   bar.addEventListener("mousedown", (e) => e.preventDefault());
 
@@ -51,9 +23,24 @@ export async function initTabBar(bar: HTMLElement, refocus: () => void) {
   });
   const count = document.createElement("span");
   count.className = "count";
-  bar.replaceChildren(session, tabs, add, count);
+  const clock = document.createElement("span");
+  clock.className = "clock";
+  bar.replaceChildren(session, tabs, add, count, clock);
 
-  function render(state: TmuxState) {
+  // Time and date, as tmux's status line showed them: 19:35 28-Nov-26.
+  const two = (n: number) => String(n).padStart(2, "0");
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function showTime() {
+    const now = new Date();
+    clock.textContent =
+      `${two(now.getHours())}:${two(now.getMinutes())} ` +
+      `${two(now.getDate())}-${MONTHS[now.getMonth()]}-${two(now.getFullYear() % 100)}`;
+    // Run again just after the minute turns.
+    setTimeout(showTime, 60_000 - (now.getSeconds() * 1000 + now.getMilliseconds()) + 50);
+  }
+  showTime();
+
+  return function render(state: TmuxState) {
     session.textContent = state.session_name;
     const agents = state.panes.filter((p) => p.agent);
     const waiting = agents.filter((p) => p.agent === "waiting").length;
@@ -74,17 +61,11 @@ export async function initTabBar(bar: HTMLElement, refocus: () => void) {
         name.className = "name";
         name.textContent = w.name;
         tab.append(index, name);
-        // One mark per agent in this window, in pane order.
-        const here = agents
-          .filter((p) => p.window_id === w.id)
-          .sort((a, b) => a.index - b.index);
-        for (const pane of here) {
-          const mark = document.createElement("span");
-          mark.className = `agent ${pane.agent}`;
-          mark.textContent = MARK[pane.agent!];
-          mark.title = `${pane.title}: ${pane.agent}`;
-          tab.append(mark);
-        }
+        const here = agents.filter((p) => p.window_id === w.id);
+        // Birds whose pane is not on screen perch above the tab (drawn by
+        // the overlay); the tab widens to fit them.
+        const perched = here.filter((p) => !p.visible).length;
+        if (perched) tab.style.minWidth = `${perched * PERCH_SLOT}px`;
         if (here.some((p) => p.agent === "waiting")) tab.classList.add("waiting");
         tab.addEventListener("click", () => {
           void invoke("tmux_select_window", { id: w.id });
@@ -93,7 +74,5 @@ export async function initTabBar(bar: HTMLElement, refocus: () => void) {
         return tab;
       }),
     );
-  }
-
-  await listen<TmuxState>("tmux-state", (event) => render(event.payload));
+  };
 }

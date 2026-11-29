@@ -12,7 +12,8 @@ pub fn run() {
             pty::pty_write,
             pty::pty_resize,
             control::tmux_select_window,
-            control::tmux_new_window
+            control::tmux_new_window,
+            control::tmux_name_bird
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

@@ -42,6 +42,12 @@ struct Pane {
     /// Process id of the agent, recorded by the same hooks.
     #[serde(skip)]
     agent_pid: Option<i32>,
+    /// True when the pane is on screen: its window is the current one and,
+    /// if that window is zoomed, it is the zoomed pane.
+    visible: bool,
+    /// Name the user gave the bird, kept as the pane option @stariie_name.
+    /// Empty when there is none; the bird then goes by the pane title.
+    name: String,
     title: String,
 }
 
@@ -53,11 +59,11 @@ struct TmuxState {
     panes: Vec<Pane>,
 }
 
-const PANE_FORMAT: &str = "#{pane_id}\t#{window_id}\t#{pane_index}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{@stariie_state}\t#{@stariie_pid}\t#{pane_title}";
+const PANE_FORMAT: &str = "#{pane_id}\t#{window_id}\t#{pane_index}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{@stariie_state}\t#{@stariie_pid}\t#{?window_active,#{?window_zoomed_flag,#{pane_active},1},0}\t#{@stariie_name}\t#{pane_title}";
 
 /// tmux tells us when this changes for any pane of the session, without the
 /// app polling. The value itself is not used: any change triggers a re-read.
-const SUBSCRIPTION: &str = "stariie:%*:#{@stariie_state} #{pane_title}";
+const SUBSCRIPTION: &str = "stariie:%*:#{@stariie_state} #{@stariie_name} #{pane_title}";
 
 /// What to do with the reply to a command we sent. tmux answers commands in
 /// the order they were sent, so a queue is enough to match them up.
@@ -70,12 +76,23 @@ enum Reply {
 struct Sender {
     stdin: ChildStdin,
     pending: VecDeque<Reply>,
+    /// Sessions whose tmux status line this app turned off. The app draws
+    /// its own bar; the setting is undone when the app quits.
+    status_hidden: Vec<String>,
 }
 
 impl Sender {
     fn send(&mut self, command: &str, reply: Reply) {
         if writeln!(self.stdin, "{command}").is_ok() && self.stdin.flush().is_ok() {
             self.pending.push_back(reply);
+        }
+    }
+
+    /// Turn off tmux's own status line for a session (`id` is `$<number>`).
+    fn hide_status(&mut self, id: &str) {
+        self.send(&format!("set-option -t '{id}' status off"), Reply::Ignore);
+        if !self.status_hidden.iter().any(|s| s == id) {
+            self.status_hidden.push(id.to_string());
         }
     }
 }
@@ -162,8 +179,10 @@ fn parse_windows(lines: &[String]) -> Option<TmuxState> {
 fn parse_panes(lines: &[String]) -> Vec<Pane> {
     let mut panes = Vec::new();
     for line in lines {
-        let parts: Vec<&str> = line.splitn(10, '\t').collect();
-        let [id, window_id, index, left, top, width, height, agent, pid, title] = parts[..] else {
+        let parts: Vec<&str> = line.splitn(12, '\t').collect();
+        let [id, window_id, index, left, top, width, height, agent, pid, visible, name, title] =
+            parts[..]
+        else {
             continue;
         };
         let number = |text: &str| text.parse().unwrap_or(0);
@@ -177,6 +196,8 @@ fn parse_panes(lines: &[String]) -> Vec<Pane> {
             height: number(height),
             agent: matches!(agent, "working" | "waiting" | "idle").then(|| agent.to_string()),
             agent_pid: pid.parse().ok().filter(|pid| *pid > 1),
+            visible: visible == "1",
+            name: name.to_string(),
             title: title.to_string(),
         });
     }
@@ -214,9 +235,17 @@ fn spawn_control(app: &AppHandle, pty_client: String, session_id: &str) -> Resul
     let sender = Arc::new(Mutex::new(Sender {
         stdin,
         pending: VecDeque::new(),
+        status_hidden: Vec::new(),
     }));
-
+    // Carry over sessions an earlier control client hid the status line of,
+    // so that quitting still restores them.
     let state = app.state::<ControlState>();
+    if let Some(old) = state.control.lock().unwrap().as_ref() {
+        let hidden = old.sender.lock().unwrap().status_hidden.clone();
+        sender.lock().unwrap().status_hidden = hidden;
+    }
+    sender.lock().unwrap().hide_status(session_id);
+
     if let Some(mut old) = state.control.lock().unwrap().replace(Control {
         child,
         sender: sender.clone(),
@@ -348,10 +377,9 @@ fn read_loop(
             "%client-session-changed" => {
                 if words.next() == Some(pty_client.as_str()) {
                     if let Some(id) = words.next().filter(|id| is_id(id, '$')) {
-                        sender
-                            .lock()
-                            .unwrap()
-                            .send(&format!("switch-client -t '{id}'"), Reply::Ignore);
+                        let mut sender = sender.lock().unwrap();
+                        sender.send(&format!("switch-client -t '{id}'"), Reply::Ignore);
+                        sender.hide_status(id);
                     }
                 }
             }
@@ -404,10 +432,53 @@ pub fn tmux_new_window(state: State<'_, ControlState>) -> Result<(), String> {
     send(&state, "new-window")
 }
 
+/// Give the bird in a pane a name of the user's choosing. It is stored on the
+/// pane, so it outlives the app and whatever title the agent writes. An empty
+/// name removes it.
+#[tauri::command]
+pub fn tmux_name_bird(
+    state: State<'_, ControlState>,
+    pane: String,
+    name: String,
+) -> Result<(), String> {
+    if !is_id(&pane, '%') {
+        return Err(format!("not a pane id: {pane}"));
+    }
+    // One line of plain text: no control characters (a tab would break the
+    // pane listing), at most 40 characters.
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(40)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let command = if name.is_empty() {
+        format!("set-option -p -u -t '{pane}' @stariie_name")
+    } else {
+        // Inside single quotes tmux takes everything literally except the
+        // quote itself.
+        let quoted = name.replace('\'', "'\\''");
+        format!("set-option -p -t '{pane}' @stariie_name '{quoted}'")
+    };
+    let control = state.control.lock().unwrap();
+    let control = control.as_ref().ok_or("control client not running")?;
+    control.sender.lock().unwrap().send(&command, Reply::Ignore);
+    // Show it at once rather than at tmux's next subscription check.
+    request_state(&control.sender);
+    Ok(())
+}
+
 /// Called when the app quits: stop the control client.
 pub fn shutdown(app: &AppHandle) {
     let state = app.state::<ControlState>();
     if let Some(mut control) = state.control.lock().unwrap().take() {
+        // Give the sessions their tmux status line back: removing the
+        // session's own setting returns it to the user's global one.
+        let hidden = std::mem::take(&mut control.sender.lock().unwrap().status_hidden);
+        for id in hidden {
+            let _ = oneshot(&["set-option", "-u", "-t", &id, "status"]);
+        }
         let _ = control.child.kill();
         let _ = control.child.wait();
     }

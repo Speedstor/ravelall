@@ -28,6 +28,17 @@ body {
 
 #perch {
   flex: 0 0 var(--perch-height);
+  position: relative;
+  /* Separates the terminal from the strip. */
+  border-top: 1px solid #2a2a31;
+}
+
+/* Marks the left end of the cat's yard: the right seventh of the strip
+   (CAT_YARD in overlay.ts). */
+#perch .fence {
+  position: absolute;
+  bottom: 0;
+  left: calc(100% * 6 / 7 - 26px);
 }
 
 #tabbar {
@@ -103,14 +114,16 @@ body {
   color: #5c4300;
 }
 
-#tabbar .agent.idle {
-  opacity: 0.6;
-}
-
 #tabbar .count {
   margin-left: auto;
   align-self: center;
   padding: 0 6px;
+  white-space: nowrap;
+}
+
+#tabbar .clock {
+  align-self: center;
+  padding: 0 4px 0 10px;
   white-space: nowrap;
 }
 
@@ -123,4 +136,122 @@ body {
   font: 13px/1.5 ui-monospace, Menlo, monospace;
   padding: 16px;
   white-space: pre-wrap;
+}
+
+/* Birds and cat. The layer covers the window but lets every click through,
+   except on the cat. */
+#overlay {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 10;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#overlay svg {
+  display: block;
+}
+
+.bird {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 40px;
+  height: 32px;
+}
+
+/* Name tag, in the bird's own colour. Above a tab it is centred and kept
+   inside the bird's slot; in a pane it hangs from the right edge. */
+.bird .tag {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 10px/14px ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.bird.in-pane .tag {
+  left: auto;
+  right: -4px;
+  transform: none;
+  max-width: 24ch;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(22, 22, 26, 0.85);
+}
+
+/* The tag takes a double-click, to rename the bird. */
+.bird .tag {
+  pointer-events: auto;
+  cursor: default;
+}
+
+.bird.renaming .tag {
+  visibility: hidden;
+}
+
+.bird .rename {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 24ch;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 4px;
+  border: 1px solid #4a4a56;
+  border-radius: 3px;
+  outline: none;
+  background: #16161a;
+  font: 10px/14px ui-monospace, "SF Mono", Menlo, monospace;
+  pointer-events: auto;
+}
+
+.bird.in-pane .rename {
+  left: auto;
+  right: -4px;
+  transform: none;
+}
+
+/* The ledge a pane bird sits on. */
+.bird.in-pane::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: 100%;
+  height: 2px;
+  border-radius: 1px;
+  background: #4a4a56;
+}
+
+.bird.flying::after {
+  display: none;
+}
+
+.pane-alert {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--amber);
+  border-radius: 2px;
+}
+
+.cat {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 48px;
+  height: 36px;
+  pointer-events: auto;
+  cursor: grab;
+}
+
+.cat.dragging {
+  cursor: grabbing;
 }

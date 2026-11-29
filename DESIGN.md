@@ -1,6 +1,6 @@
 # Cat and birds over tmux: design decisions
 
-Status: design agreed in conversation on 2026-11-28. Build steps 1 (terminal showing tmux), 2 (control client and own tab bar) and 3 (hooks and agent states) exist as of 2026-11-28; step 4 (birds and cat) is not built, but the bird and cat sprites are drawn (`src/birds.ts`, `src/cat.ts`, preview at `/sprites.html` on the dev server). Sketch: https://claude.ai/artifact/Rpzuf4uMSbj9Y7sevDqumL
+Status: design agreed in conversation on 2026-11-28. All four build steps exist as of 2026-11-28: terminal showing tmux, control client and own tab bar, hooks and agent states, and the birds and cat (`src/overlay.ts`; sprites in `src/birds.ts` and `src/cat.ts`, preview at `/sprites.html` on the dev server). Sketch: https://claude.ai/artifact/Rpzuf4uMSbj9Y7sevDqumL
 
 ## Idea
 
@@ -13,7 +13,7 @@ A terminal window running tmux, with small characters drawn over it that show wh
 - Each bird has a name tag above it, in its own colour.
 - The name is the tmux pane title. Claude Code is allowed to set that title itself, so names follow whatever it writes. The user can also rename the pane title by hand.
 - Three states only, shown by pose and icon:
-  - working: pecking
+  - working: standing still (changed 2026-11-28 from pecking; the peck sprite stays in `src/birds.ts`, unused)
   - waiting on the user: hopping, with `!`
   - idle: asleep, with `zz`
 - Size about 40x32 px, drawn as vector shapes in code so they export at any pixel density.
@@ -44,9 +44,28 @@ A terminal window running tmux, with small characters drawn over it that show wh
 - Dragging the cat dismisses the current waiting alerts. Assumed, not confirmed: the bird keeps its `!`, the cat does not re-announce dismissed birds, and a bird that starts waiting later brings the cat back.
 - Several waiting at once: oldest first (assumed, not confirmed).
 
-## Architecture (proposed 2026-11-28, not built)
+## Step 4 as built (2026-11-28)
 
-Decided by the user: own window using xterm.js; the bottom bar is drawn by the app. Changed 2026-11-28: tmux's own status line stays on as well, so both bars show.
+Choices made while building, not yet confirmed by the user:
+
+- Colours: six (blue, green, pink, purple, teal, grey). A new agent takes the colour the fewest current birds wear. The colour belongs to the tmux pane and is remembered across app restarts for as long as the pane exists.
+- Name tags: the pane title without Claude Code's leading status glyph, cut with an ellipsis at 60 px above a tab and at 24 characters in a pane. Each bird above a tab gets a 64 px slot.
+- Renaming a bird (asked for by the user 2026-11-28): double-click its name tag, type, Enter. The name is kept as the tmux pane option `@stariie_name` and wins over the pane title, so Claude Code's title updates no longer change the tag. An empty name goes back to the pane title. The name belongs to the pane: it survives an app restart, and a new agent started in the same pane inherits it.
+- A zoomed pane hides the other panes of its window, so their birds perch above the tab until the zoom ends.
+- Birds fly only when they change between a tab and a pane. Asked for by the user 2026-11-28: after a window switch each bird waits a moment (0.35 to 0.8 s, different per bird), then speeds up, flaps along a shallow arc with a bob on every wing beat, and slows down to land. A flight takes 1.1 to 2.6 s depending on distance (slowed to half speed at the user's request).
+- The amber border of a waiting pane is a 1 px line just inside the pane's cells.
+- The cat wanders only in the right seventh of the strip, and a small fence marks the left end of that yard (decided by the user 2026-11-28). Not confirmed: an alert still brings the cat out past the fence to a tab; when the alert ends, or after being dropped outside, it walks back.
+- Cat free time: strolls to a random spot in the yard, then sits (4 to 12 s), sleeps (20 to 60 s) or plays (3 to 6 s). It hurries to an alert. Beside a perched bird it sits on the side with no other bird, facing it.
+- The cat can be lifted anywhere in the window while dragged and drops back to the strip when released. A press without movement is not a drag and dismisses nothing.
+
+Known gaps:
+
+- Pane positions assume tmux's status line is at the bottom. With `status-position top`, pane birds and amber borders sit one row too high.
+- tmux popups and menus are not known to the app, so a pane bird draws over them.
+
+## Architecture (proposed 2026-11-28; built as described, with the changes noted)
+
+Decided by the user: own window using xterm.js; the bottom bar is drawn by the app. Changed 2026-11-28: tmux's own status line stays on as well, so both bars show. Changed back later the same day: the app turns tmux's status line off for the session it shows (`status off` on that session, removed again when the app quits) and its own bar shows the time and date at the right end. The session looks the same from any other terminal attached to it while the app runs, and a crash leaves the line off; `tmux set -u status` brings it back.
 
 Proposed shape, a Tauri app:
 

@@ -8,8 +8,18 @@
   </head>
   <body>
     <div id="terminal"></div>
-    <!-- Reserved for later build steps: birds and cat, then the tab bar. -->
-    <div id="perch"></div>
+    <!-- Empty strip where tab birds and the cat sit; they are drawn in #overlay. -->
+    <div id="perch">
+      <!-- The fence at the left end of the cat's yard. -->
+      <svg class="fence" viewBox="0 0 26 24" width="26" height="24" aria-hidden="true">
+        <path d="M0 9h26M0 17h26" fill="none" stroke="#5b5145" stroke-width="2.5" />
+        <path
+          d="M2 24V6l2.5-3L7 6v18ZM10.5 24V6L13 3l2.5 3v18ZM19 24V6l2.5-3L24 6v18Z"
+          fill="#8a7a66"
+        />
+      </svg>
+    </div>
     <div id="tabbar"></div>
+    <div id="overlay"></div>
   </body>
 </html>

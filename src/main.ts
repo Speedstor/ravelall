@@ -1,10 +1,13 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
+import { initOverlay } from "./overlay";
+import type { TmuxState } from "./state";
 import { initTabBar } from "./tabbar";
 
 const host = document.getElementById("terminal")!;
@@ -82,9 +85,24 @@ function fatal(message: unknown) {
   host.textContent = `stariie could not start tmux.\n\n${message}`;
 }
 
+let lastScreenWidth = 0;
+
 async function start() {
+  const refocus = () => term.focus();
+  const renderTabs = initTabBar(document.getElementById("tabbar")!, refocus);
+  const overlay = initOverlay(
+    document.getElementById("overlay")!,
+    host,
+    document.getElementById("perch")!,
+    term,
+    refocus,
+  );
   // Listen for window lists before tmux starts, so the first one is not missed.
-  await initTabBar(document.getElementById("tabbar")!, () => term.focus());
+  await listen<TmuxState>("tmux-state", (event) => {
+    // Tabs first: the overlay places perched birds from the tabs' positions.
+    renderTabs(event.payload);
+    overlay.update(event.payload);
+  });
 
   const output = new Channel<ArrayBuffer>();
   output.onmessage = (bytes) => term.write(new Uint8Array(bytes));
@@ -100,13 +118,24 @@ async function start() {
   term.onBinary((data) => void invoke("pty_write", { data }));
   term.onResize(({ cols, rows }) => void invoke("pty_resize", { cols, rows }));
 
-  // Refit whenever the terminal area changes size (window resize, and later
-  // the strip or bar changing height).
+  // Refit whenever the terminal area changes size (window resize or text
+  // size), then move the birds to match.
   let pending = 0;
   new ResizeObserver(() => {
     cancelAnimationFrame(pending);
-    pending = requestAnimationFrame(() => fit.fit());
+    pending = requestAnimationFrame(() => {
+      fit.fit();
+      overlay.layout();
+    });
   }).observe(host);
+  term.onRender(() => {
+    // Cell size changes with the text size without the terminal area resizing.
+    const cell = host.querySelector(".xterm-screen")?.clientWidth ?? 0;
+    if (cell !== lastScreenWidth) {
+      lastScreenWidth = cell;
+      overlay.layout();
+    }
+  });
 
   term.focus();
 }
