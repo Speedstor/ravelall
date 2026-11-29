@@ -192,6 +192,45 @@ body {
   cursor: default;
 }
 
+/* The bird itself takes a click, which brings up its options. The drawing is
+   replaced on every frame, so the click lands on the box around it. */
+.bird .sprite {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.bird .sprite svg {
+  pointer-events: none;
+}
+
+.bird-menu {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  padding: 2px;
+  border: 1px solid #4a4a56;
+  border-radius: 4px;
+  background: #16161a;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+  z-index: 1;
+}
+
+.bird-menu button {
+  all: unset;
+  padding: 0 8px;
+  border-radius: 2px;
+  color: #c8c8d0;
+  font: 10px/18px ui-monospace, "SF Mono", Menlo, monospace;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bird-menu button:hover {
+  color: #ececf1;
+  background: #34343d;
+}
+
 .bird.renaming .tag {
   visibility: hidden;
 }

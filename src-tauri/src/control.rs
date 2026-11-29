@@ -494,6 +494,31 @@ pub fn tmux_name_bird(
     Ok(())
 }
 
+/// Set a bird's state by hand, from its menu. It is written where the hooks
+/// write it, so the agent's next hook replaces it.
+#[tauri::command]
+pub fn tmux_set_bird_state(
+    state: State<'_, ControlState>,
+    pane: String,
+    agent: String,
+) -> Result<(), String> {
+    if !is_id(&pane, '%') {
+        return Err(format!("not a pane id: {pane}"));
+    }
+    if !["working", "waiting", "idle"].contains(&agent.as_str()) {
+        return Err(format!("not a state: {agent}"));
+    }
+    let control = state.control.lock().unwrap();
+    let control = control.as_ref().ok_or("control client not running")?;
+    control.sender.lock().unwrap().send(
+        &format!("set-option -p -t '{pane}' @ravelall_state {agent}"),
+        Reply::Ignore,
+    );
+    // Show it at once rather than at tmux's next subscription check.
+    request_state(&control.sender);
+    Ok(())
+}
+
 // ---- the session started from the cat ----
 
 /// Where the app keeps the files that session reads. Created if missing.

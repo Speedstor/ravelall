@@ -123,6 +123,11 @@ export function initOverlay(
     tag.title = "Double-click to rename";
     tag.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the terminal
     tag.addEventListener("dblclick", () => renameBird(pane.id));
+    sprite.addEventListener("mousedown", (e) => e.preventDefault());
+    sprite.addEventListener("click", () => {
+      if (menu?.paneId === pane.id) closeMenu();
+      else openMenu(pane.id);
+    });
     return { pane, el, sprite, tag, colour, x: 0, y: 0, place: "", px: 0, py: 0, flight: null, drawn: "" };
   }
 
@@ -161,6 +166,74 @@ export function initOverlay(
     input.focus();
     input.select();
   }
+
+  // The options a click on a bird brings up. One menu at a time.
+  let menu: { paneId: string; el: HTMLElement } | null = null;
+
+  function closeMenu() {
+    menu?.el.remove();
+    menu = null;
+  }
+
+  /**
+   * Show the bird's options next to it: set its state by hand, or rename it.
+   * A state set here lasts until the agent's next hook writes its own.
+   */
+  function openMenu(paneId: string) {
+    closeMenu();
+    const bird = birds.get(paneId);
+    if (!bird || bird.flight) return;
+    const el = document.createElement("div");
+    el.className = "bird-menu";
+    el.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the terminal
+    const item = (label: string, run: () => void) => {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.addEventListener("click", () => {
+        closeMenu();
+        run();
+      });
+      el.append(button);
+    };
+    for (const state of ["waiting", "working", "idle"] as const) {
+      if (state === bird.pane.agent) continue;
+      item(`Set to ${state}`, () => void invoke("tmux_set_bird_state", { pane: paneId, agent: state }));
+    }
+    item("Rename", () => renameBird(paneId));
+    layer.append(el);
+    menu = { paneId, el };
+
+    // Below a bird in the upper half of the window, above one in the lower
+    // half, and inside the window's sides.
+    const box = el.getBoundingClientRect();
+    const below = bird.py + BIRD_HEIGHT / 2 < window.innerHeight / 2;
+    const top = below ? bird.py + BIRD_HEIGHT + 6 : bird.py - TAG_HEIGHT - box.height - 4;
+    const left = bird.px + BIRD_WIDTH / 2 - box.width / 2;
+    el.style.left = `${Math.round(Math.max(EDGE, Math.min(left, window.innerWidth - box.width - EDGE)))}px`;
+    el.style.top = `${Math.round(Math.max(EDGE, top))}px`;
+  }
+
+  // A press anywhere else, or Escape, puts the menu away. The bird's own
+  // sprite is left to its click handler, which toggles.
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!menu || !(e.target instanceof Node)) return;
+      if (menu.el.contains(e.target) || birds.get(menu.paneId)?.sprite.contains(e.target)) return;
+      closeMenu();
+    },
+    true,
+  );
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (!menu || e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation(); // this Escape is for the menu, not the terminal
+      closeMenu();
+    },
+    true,
+  );
 
   function drawBird(bird: Bird, now = performance.now()) {
     const flight = bird.flight && now >= bird.flight.start ? bird.flight : null;
@@ -233,6 +306,7 @@ export function initOverlay(
     const relocated = !fresh && place !== bird.place;
     bird.place = place;
     if (x === bird.x && y === bird.y && !relocated) return;
+    if (menu?.paneId === bird.pane.id) closeMenu(); // the bird is moving away from it
     bird.x = x;
     bird.y = y;
     if (relocated) {
@@ -333,6 +407,7 @@ export function initOverlay(
     const agents = new Map(state.panes.filter((p) => p.agent).map((p) => [p.id, p]));
     for (const [id, bird] of birds) {
       if (!agents.has(id)) {
+        if (menu?.paneId === id) closeMenu();
         bird.el.remove();
         birds.delete(id);
       }
