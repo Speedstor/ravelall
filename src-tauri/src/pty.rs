@@ -27,7 +27,7 @@ pub struct PtyState {
 
 /// A GUI launch (Finder, Dock) gets a bare PATH without Homebrew, so look in
 /// the usual install locations as well.
-fn tmux_bin() -> Result<PathBuf, String> {
+pub(crate) fn tmux_bin() -> Result<PathBuf, String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .chain(
@@ -42,7 +42,7 @@ fn tmux_bin() -> Result<PathBuf, String> {
 
 /// Arguments that come before the tmux subcommand.
 /// STARIIE_TMUX_SOCKET picks a separate tmux server (`tmux -L <name>`).
-fn server_args() -> Vec<String> {
+pub(crate) fn server_args() -> Vec<String> {
     let mut args = vec!["-u".to_string()];
     if let Ok(socket) = std::env::var("STARIIE_TMUX_SOCKET") {
         args.push("-L".into());
@@ -126,6 +126,9 @@ pub fn pty_start(
     drop(pair.slave);
 
     let killer = child.clone_killer();
+    if let Some(pid) = child.process_id() {
+        crate::control::start(app.clone(), pid);
+    }
     let mut reader = pair
         .master
         .try_clone_reader()

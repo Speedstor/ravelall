@@ -32,6 +32,63 @@ body {
 #tabbar {
   flex: 0 0 var(--tabbar-height);
   border-top: 1px solid #2a2a31;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 6px;
+  font: 12px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  color: #8b8b96;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+#tabbar .session {
+  align-self: center;
+  padding: 0 10px 0 4px;
+  color: #6c6c78;
+}
+
+#tabbar .tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#tabbar .tab {
+  all: unset;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  white-space: nowrap;
+  border-top: 2px solid transparent;
+}
+
+#tabbar .tab:hover {
+  color: #c8c8d0;
+  background: #1e1e24;
+}
+
+#tabbar .tab.active {
+  color: #ececf1;
+  background: #24242b;
+  border-top-color: #8b8b96;
+}
+
+#tabbar .tab .index {
+  color: #6c6c78;
+}
+
+#tabbar .tab .name {
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#tabbar .tab.add {
+  padding: 0 8px;
 }
 
 .fatal {

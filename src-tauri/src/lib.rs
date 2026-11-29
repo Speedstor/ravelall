@@ -1,14 +1,23 @@
+mod control;
 mod pty;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(pty::PtyState::default())
+        .manage(control::ControlState::default())
         .invoke_handler(tauri::generate_handler![
             pty::pty_start,
             pty::pty_write,
-            pty::pty_resize
+            pty::pty_resize,
+            control::tmux_select_window,
+            control::tmux_new_window
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                control::shutdown(app);
+            }
+        });
 }

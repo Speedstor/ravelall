@@ -1,6 +1,6 @@
 # Cat and birds over tmux: design decisions
 
-Status: design agreed in conversation on 2026-11-28. Build step 1 (terminal showing tmux) exists as of 2026-11-28; steps 2 to 4 are not built. Sketch: https://claude.ai/artifact/Rpzuf4uMSbj9Y7sevDqumL
+Status: design agreed in conversation on 2026-11-28. Build steps 1 (terminal showing tmux) and 2 (control client and own tab bar) exist as of 2026-11-28; steps 3 and 4 are not built. Sketch: https://claude.ai/artifact/Rpzuf4uMSbj9Y7sevDqumL
 
 ## Idea
 
@@ -44,12 +44,12 @@ A terminal window running tmux, with small characters drawn over it that show wh
 
 ## Architecture (proposed 2026-11-28, not built)
 
-Decided by the user: own window using xterm.js; the bottom bar is drawn by the app, not by tmux.
+Decided by the user: own window using xterm.js; the bottom bar is drawn by the app. Changed 2026-11-28: tmux's own status line stays on as well, so both bars show.
 
 Proposed shape, a Tauri app:
 
 - Rust backend
-  - PTY client: runs `tmux attach` in a pseudo-terminal and passes bytes both ways to xterm.js. tmux's own status line is turned off for this session.
+  - PTY client: runs `tmux attach` in a pseudo-terminal and passes bytes both ways to xterm.js.
   - Control client: a second tmux client in control mode (`tmux -C attach`), with client flags so it neither affects window size nor receives pane output. It reports window and layout changes, answers queries (window list, pane positions, pane titles) and runs commands (select a window when a tab is clicked, rename a pane).
   - Hook listener: a local socket that Claude Code hooks write to, with the pane id and the event.
   - State store: one record per pane (window, position, title, agent state, colour), pushed to the window on change.

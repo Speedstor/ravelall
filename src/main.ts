@@ -4,6 +4,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
+import { initTabBar } from "./tabbar";
 
 const host = document.getElementById("terminal")!;
 
@@ -63,6 +64,9 @@ function fatal(message: unknown) {
 }
 
 async function start() {
+  // Listen for window lists before tmux starts, so the first one is not missed.
+  await initTabBar(document.getElementById("tabbar")!, () => term.focus());
+
   const output = new Channel<ArrayBuffer>();
   output.onmessage = (bytes) => term.write(new Uint8Array(bytes));
 
