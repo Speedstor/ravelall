@@ -2,7 +2,7 @@
 // Each sprite is a 48x36 box, the cat faces left and stands on the bottom
 // edge. Mirror it to face right.
 
-export type CatPose = "sit" | "alert" | "walk" | "sleep" | "play" | "drag";
+export type CatPose = "sit" | "alert" | "walk" | "sleep" | "play" | "drag" | "spread";
 
 /** How many frames each pose has. */
 export const CAT_FRAMES: Record<CatPose, number> = {
@@ -12,6 +12,7 @@ export const CAT_FRAMES: Record<CatPose, number> = {
   sleep: 2,
   play: 2,
   drag: 2, // held up by the pointer
+  spread: 2, // thrown: belly out, all four legs wide, gliding down
 };
 
 export const CAT_WIDTH = 48;
@@ -111,6 +112,32 @@ function drag(frame: number): string {
   );
 }
 
+function spread(frame: number): string {
+  // Seen from the front, falling: legs flung out to the corners, tail
+  // trailing. The frames paddle the paws.
+  const d = frame === 0 ? 0 : 1.6;
+  const eye = (x: number) => `<circle cx="${x}" cy="-.4" r="1.5" fill="${INK}"/>`;
+  return (
+    limb(frame === 0 ? "M24 27C24 32 28 35 31.5 32" : "M24 27C24 32 21 35 17 32.5", SHADE, 3) +
+    limb(`M19.5 15L${8.5 + d} ${9 - d}`, FUR) +
+    limb(`M28.5 15L${39.5 - d} ${9 - d}`, FUR) +
+    limb(`M20 25L${10 + d} ${32.5 + d / 2}`, FUR) +
+    limb(`M28 25L${38 - d} ${32.5 + d / 2}`, FUR) +
+    `<ellipse cx="24" cy="20.5" rx="7.6" ry="9" fill="${FUR}"/>` +
+    limb("M21.5 20.5Q24 23.5 26.5 20.5", SHADE, 1) + // belly
+    `<g transform="translate(24 10.5)">` +
+    `<path d="M-6.4 -2.5L-5.6 -9.6L-.8 -5.6Z" fill="${FUR}"/>` +
+    `<path d="M.8 -5.6L5.6 -9.6L6.4 -2.5Z" fill="${FUR}"/>` +
+    `<path d="M-5 -4.2L-4.8 -7.8L-2.4 -5.6Z" fill="${SHADE}"/>` +
+    `<path d="M2.4 -5.6L4.8 -7.8L5 -4.2Z" fill="${SHADE}"/>` +
+    `<ellipse rx="7.2" ry="6.2" fill="${FUR}"/>` +
+    eye(-3.1) +
+    eye(3.1) +
+    `<circle cx="0" cy="2" r=".9" fill="${NOSE}"/>` +
+    `</g>`
+  );
+}
+
 const DRAW: Record<CatPose, (frame: number) => string> = {
   sit,
   alert: (frame) => sit(frame, true),
@@ -118,6 +145,7 @@ const DRAW: Record<CatPose, (frame: number) => string> = {
   sleep,
   play,
   drag,
+  spread,
 };
 
 /** One frame of the cat as an SVG string. `scale` 1 is 48x36 CSS pixels. */

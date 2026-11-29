@@ -31,6 +31,12 @@ const CAT_HURRY = 110;
 const CAT_YARD = 1 / 7; // share of the strip, at its right end, the cat wanders in
 const LISTEN_MS = 8000; // how long the cat stays alert after a click
 const CAT_GRIP = { x: 22, y: 4 }; // the scruff, where the pointer holds the cat
+const CAT_GRAVITY = 1700; // px per second squared
+const CAT_GLIDE = 260; // fastest a spread-out cat falls, px per second
+const CAT_THROW_MIN = 250; // a release slower than this is a drop, not a throw
+const CAT_THROW_SHARE = 0.5; // the cat is heavy: it keeps this much of the pointer's speed
+const CAT_THROW_MAX = 950; // tops out about 265 px up
+const CAT_SPREAD_AT = -350; // still rising this fast or slower: the legs go out
 
 interface Bird {
   pane: TmuxPane;
@@ -452,6 +458,9 @@ export function initOverlay(
     until: performance.now() + 4000, // when the current rest ends
     faceRight: false,
     dragging: false,
+    vx: 0, // speed through the air after a release
+    vy: 0,
+    thrown: false, // released with a flick, as opposed to let go
     listeningUntil: 0, // non-zero after a click: alert, with the button out
     last: 0,
     drawn: "",
@@ -534,11 +543,36 @@ export function initOverlay(
     const clampX = (x: number) => Math.min(maxX, Math.max(EDGE, x));
     cat.x = clampX(cat.x);
 
-    // Dropped from a drag: fall back to the strip.
-    if (cat.y >= 0 && cat.y < floor - 0.5) {
-      cat.y = Math.min(floor, cat.y + 600 * dt);
-      drawCat("drag", now);
-      return true;
+    // Let go of a drag: through the air and back to the strip. A thrown cat
+    // goes up hanging as it was held, spreads its legs near the top and
+    // glides down on them; a dropped one just falls.
+    if (cat.y >= 0 && (cat.y < floor - 0.5 || cat.vy < 0)) {
+      const spread = cat.thrown && cat.vy > CAT_SPREAD_AT;
+      cat.vy += CAT_GRAVITY * dt;
+      if (spread) {
+        cat.vy = Math.min(cat.vy, CAT_GLIDE);
+        cat.vx *= Math.exp(-1.2 * dt); // the air slows the drift too
+      }
+      cat.x += cat.vx * dt;
+      if (cat.x < EDGE || cat.x > maxX) {
+        cat.x = clampX(cat.x);
+        cat.vx *= -0.4; // off the window's side
+      }
+      cat.y += cat.vy * dt;
+      if (cat.y < 0) {
+        cat.y = 0; // bumped the top of the window
+        cat.vy = 0;
+      }
+      if (cat.y < floor) {
+        if (!spread && Math.abs(cat.vx) > 40) cat.faceRight = cat.vx > 0;
+        drawCat(spread ? "spread" : "drag", now);
+        return true;
+      }
+      // Landed. A thrown cat lands in a crouch before it sits up.
+      cat.rest = cat.thrown ? "play" : "sit";
+      cat.until = now + (cat.thrown ? 700 : 4000);
+      cat.vx = cat.vy = 0;
+      cat.thrown = false;
     }
     cat.y = floor;
 
@@ -600,11 +634,13 @@ export function initOverlay(
 
   // Dragging. A press that does not move is not a drag and changes nothing.
   let press: { x: number; y: number } | null = null;
+  let trail: { x: number; y: number; t: number }[] = []; // the pointer's last 100 ms
   catEl.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the terminal
   catEl.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     catEl.setPointerCapture(e.pointerId);
     press = { x: e.clientX, y: e.clientY };
+    trail = [];
   });
   catEl.addEventListener("pointermove", (e) => {
     if (!press) return;
@@ -616,6 +652,9 @@ export function initOverlay(
       // Dragging the cat dismisses the alerts that are up right now.
       for (const id of waitingSince.keys()) dismissed.add(id);
     }
+    const at = performance.now();
+    trail.push({ x: e.clientX, y: e.clientY, t: at });
+    while (at - trail[0].t > 100) trail.shift();
     cat.x = e.clientX - CAT_GRIP.x;
     cat.y = Math.max(0, e.clientY - CAT_GRIP.y);
     drawCat("drag", performance.now());
@@ -633,6 +672,22 @@ export function initOverlay(
       cat.goal = null;
       cat.rest = "sit";
       cat.until = performance.now() + 4000;
+      // The pointer's speed over its last moments becomes the cat's. A
+      // pointer that stopped before the release gives none.
+      const now = performance.now();
+      const first = trail[0];
+      const last = trail[trail.length - 1];
+      cat.vx = cat.vy = 0;
+      if (first && last.t - first.t > 8 && now - last.t < 60) {
+        const s = (last.t - first.t) / 1000;
+        cat.vx = (last.x - first.x) / s;
+        cat.vy = (last.y - first.y) / s;
+      }
+      const speed = Math.hypot(cat.vx, cat.vy);
+      cat.thrown = speed > CAT_THROW_MIN;
+      const keep = cat.thrown ? Math.min(CAT_THROW_SHARE, CAT_THROW_MAX / speed) : 0;
+      cat.vx *= keep;
+      cat.vy *= keep;
       wake();
     }
     refocus();

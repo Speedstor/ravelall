@@ -64,7 +64,7 @@ Choices made while building, not yet confirmed by the user:
 - The amber border of a waiting pane is a 1 px line just inside the pane's cells.
 - The cat wanders only in the right seventh of the strip, and a small fence marks the left end of that yard (decided by the user 2026-11-28). Not confirmed: an alert still brings the cat out past the fence to a tab; when the alert ends, or after being dropped outside, it walks back.
 - Cat free time: strolls to a random spot in the yard, then sits (4 to 12 s), sleeps (20 to 60 s) or plays (3 to 6 s). It hurries to an alert. Beside a perched bird it sits on the side with no other bird, facing it.
-- The cat can be lifted anywhere in the window while dragged and drops back to the strip when released. A press without movement is not a drag and dismisses nothing.
+- The cat can be lifted anywhere in the window while dragged and drops back to the strip when released. Asked for by the user 2026-11-28: a release with a flick throws it. It keeps half the pointer's speed, capped so it rises at most about 265 px (lowered at the user's request, the first version went too high), rises hanging as it was held, spreads all four legs near the top (`spread` pose in `src/cat.ts`), glides down slowly and lands in a short crouch. It bounces weakly off the window's sides and stops at the top. A press without movement is not a drag and dismisses nothing.
 
 Known gaps:
 
