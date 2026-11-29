@@ -1,0 +1,91 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import "./styles.css";
+
+const host = document.getElementById("terminal")!;
+
+const term = new Terminal({
+  fontFamily:
+    '"JetBrainsMono Nerd Font", "MesloLGS NF", "SF Mono", Menlo, Monaco, monospace',
+  fontSize: 13,
+  cursorBlink: true,
+  macOptionIsMeta: true,
+  scrollback: 0, // tmux owns scrollback (copy mode)
+  allowProposedApi: true,
+  theme: { background: "#16161a" },
+});
+
+const fit = new FitAddon();
+term.loadAddon(fit);
+term.open(host);
+
+try {
+  const webgl = new WebglAddon();
+  // If the GPU context is lost, fall back to the DOM renderer.
+  webgl.onContextLoss(() => webgl.dispose());
+  term.loadAddon(webgl);
+} catch {
+  // DOM renderer is fine.
+}
+
+fit.fit();
+
+// Text size: Cmd+minus smaller, Cmd+plus larger, Cmd+0 back to default.
+// The choice is remembered between launches.
+const DEFAULT_FONT_SIZE = 13;
+function setFontSize(size: number) {
+  const clamped = Math.min(32, Math.max(6, size));
+  term.options.fontSize = clamped;
+  localStorage.setItem("fontSize", String(clamped));
+  fit.fit();
+}
+const savedFontSize = Number(localStorage.getItem("fontSize"));
+if (savedFontSize) setFontSize(savedFontSize);
+
+term.attachCustomKeyEventHandler((e) => {
+  if (!e.metaKey || e.ctrlKey || e.altKey) return true;
+  const step = e.key === "-" ? -1 : e.key === "=" || e.key === "+" ? 1 : 0;
+  if (step === 0 && e.key !== "0") return true;
+  if (e.type === "keydown") {
+    setFontSize(step === 0 ? DEFAULT_FONT_SIZE : term.options.fontSize! + step);
+  }
+  e.preventDefault();
+  return false; // do not send the key to tmux
+});
+
+function fatal(message: unknown) {
+  term.dispose();
+  host.className = "fatal";
+  host.textContent = `stariie could not start tmux.\n\n${message}`;
+}
+
+async function start() {
+  const output = new Channel<ArrayBuffer>();
+  output.onmessage = (bytes) => term.write(new Uint8Array(bytes));
+
+  await invoke("pty_start", {
+    cols: term.cols,
+    rows: term.rows,
+    onOutput: output,
+  });
+
+  term.onData((data) => void invoke("pty_write", { data }));
+  // Mouse reports and other non-UTF-8 input arrive as a binary string.
+  term.onBinary((data) => void invoke("pty_write", { data }));
+  term.onResize(({ cols, rows }) => void invoke("pty_resize", { cols, rows }));
+
+  // Refit whenever the terminal area changes size (window resize, and later
+  // the strip or bar changing height).
+  let pending = 0;
+  new ResizeObserver(() => {
+    cancelAnimationFrame(pending);
+    pending = requestAnimationFrame(() => fit.fit());
+  }).observe(host);
+
+  term.focus();
+}
+
+start().catch(fatal);
