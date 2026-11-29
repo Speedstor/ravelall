@@ -92,6 +92,35 @@ Rejected: full control mode with one xterm.js per pane (the iTerm2 approach). It
 
 Build order: terminal showing tmux; control client and own tab bar; hooks and bird states; overlay birds and cat.
 
+## Where tmux runs: this computer or SSH (built 2026-11-29)
+
+Not yet confirmed by the user; built in one pass with the choices below.
+
+- A target is this computer or an SSH host (`src-tauri/src/target.rs`). Everything that starts tmux asks the target how: locally it runs `tmux`, over SSH it runs the system `ssh` with tmux as the remote command. The system `ssh` is used so that `~/.ssh/config`, agents and jump hosts work as in a terminal.
+- Picking: the session name at the left end of the bar is a button. It lists this computer, the hosts named in `~/.ssh/config` and a field for `user@host`, with an optional session name. An SSH choice is remembered and opened again at the next launch; choosing this computer forgets it. `RAVELALL_SSH=<host>` picks a host when nothing is remembered. `RAVELALL_SSH_ARGS` adds arguments to every ssh (used for testing with `-F`). `RAVELALL_TMUX_SOCKET` and `RAVELALL_SESSION` apply on whichever machine tmux runs.
+- Only the terminal's connection logs in, so a password or host-key question shows in the window. The control client and one-off commands go through that connection (OpenSSH connection sharing, socket in `/tmp/ravelall-<uid>/`) and never log in by themselves. Windows' OpenSSH has no connection sharing; that case is not built.
+- Finding the terminal client: locally by the child's process id, as before. Over SSH the remote command prints its process id in a private escape sequence (OSC 7770) just before it becomes tmux, and the app reads it from the terminal output.
+- Agents that died: locally the app checks the process itself. Over SSH it has tmux run `kill -0` on its own machine (`run-shell`), and tmux prints `ravelall-gone <pane>` on the control client when the process is gone.
+- When a remote terminal client ends (detached, login failed, connection lost) the window stays open and offers Reconnect, This computer and Quit. A local client ending still quits the app. Over SSH the control client watches for the terminal client detaching, because the shared connection otherwise stays open and the app would not notice.
+- tmux on the other machine must be 3.2 or newer. An older one still shows in the terminal; the bar says it is too old for birds.
+- Not over SSH yet: the session started from the cat (its files would have to be on the other machine), so the "+" beside the cat is hidden.
+- Hooks on the other machine: `npm run install-hooks -- --ssh <host>` copies the hook script to `~/.local/share/ravelall/` there and edits that machine's `~/.claude/settings.json`.
+- Changing Claude Code's hooks always asks first (decided by the user 2026-11-29): the installer prints the file, what it adds and removes and where the backup goes, and writes only after a yes (`--yes` skips the question for scripts). The app itself never edits hooks. If it ever offers to, it must ask in the same way.
+
+Known gaps:
+
+- If the connection drops, tmux's status line stays off on the other machine until the app reconnects and quits cleanly, or `tmux set -u status` is run there.
+- Bird colours are remembered per pane id, and pane ids repeat between machines.
+- Two app windows on the same host share one connection.
+
+`scripts/tmux-probe.mjs` checks that a tmux does everything the app asks of it, on its own throwaway server: `node scripts/tmux-probe.mjs`, `--ssh <host>` for another machine, `--bin psmux` for a stand-in. On tmux 3.8 all 29 checks pass (2026-11-29).
+
+## Running off the Mac (prepared 2026-11-29, not compiled or run on Windows)
+
+- The process check and the home folder have Windows versions; the session started from the cat is refused there (its launcher is a shell script).
+- Text size uses Ctrl instead of Cmd, Ctrl+Shift+V pastes, and the font lists name Cascadia Mono and Consolas.
+- Which tmux stand-in the Windows build drives is open; see `claude/windows-port-and-ssh-scope.md`.
+
 ## Open questions
 
 - How colours are assigned and kept stable per instance, and how many distinct colours are needed.

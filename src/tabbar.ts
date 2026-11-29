@@ -1,16 +1,26 @@
 import { invoke } from "@tauri-apps/api/core";
+import { togglePicker, type Connection } from "./connect";
 import { PERCH_SLOT, type TmuxState } from "./state";
 
 /**
  * Builds the app's own tab bar. Returns the function that redraws it from the
  * control client's window list.
  */
-export function initTabBar(bar: HTMLElement, refocus: () => void): (state: TmuxState) => void {
+export function initTabBar(
+  bar: HTMLElement,
+  refocus: () => void,
+  connect: (connection: Connection) => void,
+): { render: (state: TmuxState) => void; notice: (text: string) => void } {
   // Clicking the bar must not take keyboard focus away from the terminal.
   bar.addEventListener("mousedown", (e) => e.preventDefault());
 
-  const session = document.createElement("span");
+  // The session name, with the machine in front when it is another one. A
+  // click picks where tmux runs.
+  const session = document.createElement("button");
   session.className = "session";
+  session.title = "Show tmux on this computer or over SSH";
+  let host = "";
+  session.addEventListener("click", () => void togglePicker(session, host, connect, refocus));
   const tabs = document.createElement("div");
   tabs.className = "tabs";
   const add = document.createElement("button");
@@ -21,11 +31,13 @@ export function initTabBar(bar: HTMLElement, refocus: () => void): (state: TmuxS
     void invoke("tmux_new_window");
     refocus();
   });
+  const notice = document.createElement("span");
+  notice.className = "notice";
   const count = document.createElement("span");
   count.className = "count";
   const clock = document.createElement("span");
   clock.className = "clock";
-  bar.replaceChildren(session, tabs, add, count, clock);
+  bar.replaceChildren(session, tabs, add, notice, count, clock);
 
   // Time and date, as tmux's status line showed them: 19:35 28-Nov-26.
   const two = (n: number) => String(n).padStart(2, "0");
@@ -40,8 +52,10 @@ export function initTabBar(bar: HTMLElement, refocus: () => void): (state: TmuxS
   }
   showTime();
 
-  return function render(state: TmuxState) {
-    session.textContent = state.session_name;
+  function render(state: TmuxState) {
+    host = state.host;
+    session.textContent = [state.host, state.session_name].filter(Boolean).join(" · ") || "tmux";
+    document.body.classList.toggle("remote", Boolean(state.host));
     const agents = state.panes.filter((p) => p.agent);
     const waiting = agents.filter((p) => p.agent === "waiting").length;
     count.textContent = agents.length
@@ -74,5 +88,7 @@ export function initTabBar(bar: HTMLElement, refocus: () => void): (state: TmuxS
         return tab;
       }),
     );
-  };
+  }
+
+  return { render, notice: (text) => (notice.textContent = text) };
 }

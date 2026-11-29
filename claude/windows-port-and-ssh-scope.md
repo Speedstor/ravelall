@@ -2,6 +2,12 @@
 
 Written 2026-11-29 from a scoping conversation. Nothing here has been built yet. Nothing was run on Windows; every psmux claim comes from its 3.4.0 docs, not from a running copy.
 
+## Progress
+
+- 2026-11-29: steps 1 to 3 of "Order of work" are built on the Mac and described in `DESIGN.md` ("Where tmux runs" and "Running off the Mac"). The Windows parts were not compiled or run. Next is step 4, the psmux spike on the Windows machine: `node scripts/tmux-probe.mjs --bin psmux`.
+- Found while building: without `-u` and without a UTF-8 locale, tmux replaces the tabs between format fields with underscores. The app always passes `-u`; anything else that parses tmux output over SSH must too.
+- Found while building: `run-shell` output on a control client arrives as a plain line after the reply block, not inside it.
+
 ## What was asked
 
 1. A Windows port of ravelall that runs locally.

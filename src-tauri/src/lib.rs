@@ -1,5 +1,6 @@
 mod control;
 mod pty;
+mod target;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -11,6 +12,8 @@ pub fn run() {
             pty::pty_start,
             pty::pty_write,
             pty::pty_resize,
+            pty::app_quit,
+            target::ssh_hosts,
             control::tmux_select_window,
             control::tmux_new_window,
             control::tmux_name_bird,

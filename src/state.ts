@@ -31,6 +31,8 @@ export interface TmuxPane {
 }
 
 export interface TmuxState {
+  /** The machine tmux runs on; empty for this computer. */
+  host: string;
   session_id: string;
   session_name: string;
   windows: TmuxWindow[];

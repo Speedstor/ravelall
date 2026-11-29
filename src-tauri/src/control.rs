@@ -1,12 +1,13 @@
 //! Control client: a second tmux client in control mode, attached to the same
 //! session as the PTY client. It is told about window changes, answers
 //! queries and runs commands. It never receives pane output and never affects
-//! window size.
+//! window size. Like the PTY client it runs wherever the target says: on this
+//! computer, or over SSH through the terminal's connection.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,7 +15,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::pty::{server_args, tmux_bin};
+use crate::target::{quote, Target};
 
 const WINDOW_FORMAT: &str =
     "#{session_id}\t#{session_name}\t#{window_id}\t#{window_index}\t#{window_active}\t#{window_name}";
@@ -67,6 +68,8 @@ struct Pane {
 
 #[derive(Clone, Serialize)]
 struct TmuxState {
+    /// The machine tmux runs on; empty for this computer.
+    host: String,
     session_id: String,
     session_name: String,
     windows: Vec<Window>,
@@ -114,6 +117,7 @@ impl Sender {
 struct Control {
     child: Child,
     sender: Arc<Mutex<Sender>>,
+    target: Target,
 }
 
 #[derive(Default)]
@@ -121,19 +125,15 @@ pub struct ControlState {
     control: Mutex<Option<Control>>,
 }
 
-fn tmux_command() -> Result<Command, String> {
-    let mut cmd = Command::new(tmux_bin()?);
-    cmd.args(server_args());
-    cmd.env_remove("TMUX");
-    cmd.env_remove("TMUX_PANE");
-    Ok(cmd)
-}
-
-/// Run one tmux command to completion and return its output.
-fn oneshot(args: &[&str]) -> Option<String> {
-    let out = tmux_command()
+/// Run one tmux command to completion and return its output. Over SSH this
+/// only works while the terminal's connection is up.
+fn oneshot(target: &Target, args: &[&str]) -> Option<String> {
+    if !target.reachable() {
+        return None;
+    }
+    let out = target
+        .tmux_command(args)
         .ok()?
-        .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -143,11 +143,12 @@ fn oneshot(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Find the PTY client by its process id. Returns (client name, session id).
-/// The client takes a moment to register with the server, so retry briefly.
-fn find_pty_client(pid: u32) -> Option<(String, String)> {
+/// Find the PTY client by its process id on the machine tmux runs on.
+/// Returns (client name, session id). The client takes a moment to register
+/// with the server, so retry briefly.
+fn find_pty_client(target: &Target, pid: u32) -> Option<(String, String)> {
     for _ in 0..50 {
-        let listing = oneshot(&[
+        let listing = oneshot(target, &[
             "list-clients",
             "-F",
             "#{client_pid}\t#{client_name}\t#{session_id}",
@@ -175,6 +176,7 @@ fn parse_windows(lines: &[String]) -> Option<TmuxState> {
             continue;
         };
         let state = state.get_or_insert_with(|| TmuxState {
+            host: String::new(),
             session_id: session_id.to_string(),
             session_name: session_name.to_string(),
             windows: Vec::new(),
@@ -224,24 +226,49 @@ fn parse_panes(lines: &[String]) -> Vec<Pane> {
 
 /// Start the control client for the session the PTY client (process `pid`)
 /// is attached to. Replaces any earlier control client.
-pub fn start(app: AppHandle, pty_pid: u32) {
+pub fn start(app: AppHandle, target: Target, pty_pid: u32) {
     std::thread::spawn(move || {
-        let Some((pty_client, session_id)) = find_pty_client(pty_pid) else {
+        let Some((pty_client, session_id)) = find_pty_client(&target, pty_pid) else {
             eprintln!("control: PTY client {pty_pid} did not appear in tmux list-clients");
             return;
         };
-        if let Err(e) = spawn_control(&app, pty_client, &session_id) {
+        let notice = oneshot(&target, &["-V"])
+            .and_then(|version| too_old(&version))
+            .unwrap_or_default();
+        let _ = app.emit("tmux-notice", notice);
+        if let Err(e) = spawn_control(&app, target, pty_client, &session_id) {
             eprintln!("control: {e}");
         }
     });
 }
 
-fn spawn_control(app: &AppHandle, pty_client: String, session_id: &str) -> Result<(), String> {
-    let mut child = tmux_command()?
-        .args(["-C", "attach-session", "-t", session_id])
+/// The control client's flags and subscriptions need tmux 3.2. Returns what
+/// to tell the user when `version` ("tmux 3.0a") is older; nothing when it is
+/// new enough or cannot be read (a development build, say).
+fn too_old(version: &str) -> Option<String> {
+    let number = version.trim().strip_prefix("tmux ")?;
+    let mut parts = number.split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = parts
+        .next()?
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()?;
+    ((major, minor) < (3, 2)).then(|| format!("tmux {number} is too old for birds (needs 3.2)"))
+}
+
+fn spawn_control(
+    app: &AppHandle,
+    target: Target,
+    pty_client: String,
+    session_id: &str,
+) -> Result<(), String> {
+    let mut child = target
         // no-output: do not send pane output. ignore-size: this client's
         // size must not influence window size.
-        .args(["-f", "no-output,ignore-size"])
+        .tmux_command(&["-C", "attach-session", "-t", session_id, "-f", "no-output,ignore-size"])?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -255,18 +282,13 @@ fn spawn_control(app: &AppHandle, pty_client: String, session_id: &str) -> Resul
         pending: VecDeque::new(),
         status_hidden: Vec::new(),
     }));
-    // Carry over sessions an earlier control client hid the status line of,
-    // so that quitting still restores them.
-    let state = app.state::<ControlState>();
-    if let Some(old) = state.control.lock().unwrap().as_ref() {
-        let hidden = old.sender.lock().unwrap().status_hidden.clone();
-        sender.lock().unwrap().status_hidden = hidden;
-    }
     sender.lock().unwrap().hide_status(session_id);
 
+    let state = app.state::<ControlState>();
     if let Some(mut old) = state.control.lock().unwrap().replace(Control {
         child,
         sender: sender.clone(),
+        target: target.clone(),
     }) {
         let _ = old.child.kill();
         let _ = old.child.wait();
@@ -274,7 +296,7 @@ fn spawn_control(app: &AppHandle, pty_client: String, session_id: &str) -> Resul
 
     let app = app.clone();
     std::thread::spawn(move || {
-        read_loop(app, BufReader::new(stdout), sender, pty_client)
+        read_loop(app, BufReader::new(stdout), sender, target, pty_client)
     });
     Ok(())
 }
@@ -294,6 +316,7 @@ fn read_loop(
     app: AppHandle,
     mut reader: impl BufRead,
     sender: Arc<Mutex<Sender>>,
+    target: Target,
     pty_client: String,
 ) {
     sender
@@ -304,32 +327,26 @@ fn read_loop(
 
     // Agents that end without their SessionEnd hook (killed, crashed) leave
     // their state on the pane. A watcher thread clears it once the recorded
-    // process is gone.
+    // process is gone. On this computer the app looks itself; over SSH it
+    // has tmux look, on tmux's machine, and tmux answers with a line
+    // "ravelall-gone <pane>" (handled in the loop below).
     let agents: Arc<Mutex<Vec<(String, i32)>>> = Arc::default();
     let running = Arc::new(AtomicBool::new(true));
     {
         let (agents, running, sender) = (agents.clone(), running.clone(), sender.clone());
+        let remote = target.is_remote();
         std::thread::spawn(move || {
             while running.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_secs(3));
-                let gone: Vec<String> = agents
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .filter(|(_, pid)| !process_exists(*pid))
-                    .map(|(pane, _)| pane.clone())
-                    .collect();
-                for pane in gone {
-                    let mut sender = sender.lock().unwrap();
-                    sender.send(
-                        &format!("set-option -p -u -t '{pane}' @ravelall_state"),
-                        Reply::Ignore,
-                    );
-                    for option in ["@ravelall_pid", "@ravelall_transcript", "@ravelall_ask", "@ravelall_watch"] {
-                        sender.send(
-                            &format!("set-option -p -u -t '{pane}' {option}"),
+                let agents = agents.lock().unwrap().clone();
+                for (pane, pid) in agents {
+                    if remote {
+                        sender.lock().unwrap().send(
+                            &format!("run-shell 'kill -0 {pid} 2>/dev/null || echo {GONE} {pane}'"),
                             Reply::Ignore,
                         );
+                    } else if !process_exists(pid) {
+                        forget_agent(&sender, &pane);
                     }
                 }
             }
@@ -379,8 +396,12 @@ fn read_loop(
                             .filter(|p| p.agent.is_some() && is_id(&p.id, '%'))
                             .filter_map(|p| Some((p.id.clone(), p.agent_pid?)))
                             .collect();
+                        state.host = target.label();
+                        // The index is for the session started from the cat,
+                        // which is not offered over SSH: the file would have
+                        // to be on the other machine.
                         let text = session_index(&state);
-                        if text != index {
+                        if text != index && !target.is_remote() {
                             if let Ok(dir) = files_dir(&app) {
                                 let _ = std::fs::write(dir.join(index_name()), &text);
                             }
@@ -423,17 +444,71 @@ fn read_loop(
             | "%layout-change"
             | "%subscription-changed" => request_state(&sender),
             "%exit" => break,
+            // "%client-detached <client>": over SSH the terminal's connection
+            // stays open for as long as this client uses it, so the app
+            // would not see the terminal client leave. Stop here; that lets
+            // the connection close, and the window then says it ended.
+            "%client-detached" if target.is_remote() => {
+                if words.next() == Some(pty_client.as_str()) {
+                    break;
+                }
+            }
+            // Printed by the watcher's run-shell on tmux's machine.
+            GONE => {
+                if let Some(pane) = words.next().filter(|id| is_id(id, '%')) {
+                    forget_agent(&sender, pane);
+                }
+            }
             _ => {}
         }
     }
     running.store(false, Ordering::Relaxed);
+    if target.is_remote() {
+        stop_if(&app, Some(&sender));
+    }
 }
 
+/// First word of the line tmux prints when an agent's process is gone.
+const GONE: &str = "ravelall-gone";
+
+/// Remove what the hooks recorded on a pane whose agent is gone.
+fn forget_agent(sender: &Mutex<Sender>, pane: &str) {
+    let mut sender = sender.lock().unwrap();
+    for option in [
+        "@ravelall_state",
+        "@ravelall_pid",
+        "@ravelall_transcript",
+        "@ravelall_ask",
+        "@ravelall_watch",
+    ] {
+        sender.send(&format!("set-option -p -u -t '{pane}' {option}"), Reply::Ignore);
+    }
+}
+
+#[cfg(unix)]
 fn process_exists(pid: i32) -> bool {
     // Signal 0 checks for existence without sending anything. A process we
     // may not signal (EPERM) still exists.
     let signalled = unsafe { libc::kill(pid, 0) == 0 };
     signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn process_exists(pid: i32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let known = GetExitCodeProcess(handle, &mut code) != 0;
+        CloseHandle(handle);
+        known && code == STILL_ACTIVE as u32
+    }
 }
 
 /// True for tmux ids such as `@12` (windows) or `$3` (sessions).
@@ -615,19 +690,25 @@ fn session_index(state: &TmuxState) -> String {
     text
 }
 
-/// Quote for a POSIX shell, and for tmux's command parser, which treats
-/// single quotes the same way.
-fn quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
-}
-
 /// Open a new tmux window running a Claude Code session that knows about the
 /// other sessions: it is pointed at the index file and may read their
 /// transcripts. It can read and search files and nothing else.
 #[tauri::command]
 pub fn tmux_ask_window(app: AppHandle, state: State<'_, ControlState>) -> Result<(), String> {
+    // The launcher below is a POSIX shell script, and the files it points at
+    // are on this computer.
+    if cfg!(not(unix)) {
+        return Err("asking about the other sessions is not available on this system yet".into());
+    }
+    {
+        let control = state.control.lock().unwrap();
+        if control.as_ref().is_some_and(|c| c.target.is_remote()) {
+            return Err("asking about the other sessions is not available over SSH yet".into());
+        }
+    }
     let dir = files_dir(&app)?;
-    let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
+    let home = crate::target::home_dir().ok_or("no home folder")?;
+    let home = home.to_string_lossy().into_owned();
     let index = dir.join(index_name());
     let prompt = dir.join(prompt_name());
     let launcher = dir.join(launcher_name());
@@ -689,19 +770,41 @@ pub fn tmux_ask_window(app: AppHandle, state: State<'_, ControlState>) -> Result
     Ok(())
 }
 
-/// Called when the app quits: stop the control client.
-pub fn shutdown(app: &AppHandle) {
+/// Stop the control client, if one runs: before the terminal client is
+/// replaced, after a remote one ended, and when the app quits.
+pub fn stop(app: &AppHandle) {
+    stop_if(app, None);
+}
+
+/// Stop the control client; with `only`, just the one that owns that sender
+/// (a control client that has since been replaced is left alone).
+fn stop_if(app: &AppHandle, only: Option<&Arc<Mutex<Sender>>>) {
     let state = app.state::<ControlState>();
-    if let Some(mut control) = state.control.lock().unwrap().take() {
+    let control = {
+        let mut slot = state.control.lock().unwrap();
+        let wanted = match (slot.as_ref(), only) {
+            (Some(control), Some(sender)) => Arc::ptr_eq(&control.sender, sender),
+            _ => true,
+        };
+        if wanted { slot.take() } else { None }
+    };
+    if let Some(mut control) = control {
         // Give the sessions their tmux status line back: removing the
-        // session's own setting returns it to the user's global one.
+        // session's own setting returns it to the user's global one. Over a
+        // connection that has dropped this cannot be done; `tmux set -u
+        // status` on that machine brings the line back.
         let hidden = std::mem::take(&mut control.sender.lock().unwrap().status_hidden);
         for id in hidden {
-            let _ = oneshot(&["set-option", "-u", "-t", &id, "status"]);
+            let _ = oneshot(&control.target, &["set-option", "-u", "-t", &id, "status"]);
         }
         let _ = control.child.kill();
         let _ = control.child.wait();
     }
+}
+
+/// Called when the app quits.
+pub fn shutdown(app: &AppHandle) {
+    stop(app);
     if let Ok(dir) = app.path().app_cache_dir() {
         for name in [index_name(), prompt_name(), launcher_name()] {
             let _ = std::fs::remove_file(dir.join(name));

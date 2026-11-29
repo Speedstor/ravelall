@@ -11,6 +11,5 @@ Notes written by Claude Code for rereading later. They record scoping, research 
 ## Current state (2026-11-29)
 
 - The macOS app is built through all four steps in `DESIGN.md`.
-- Next: a Windows port and an SSH feature. Nothing built yet.
-- Open decision: psmux or WSL as the Windows backend. A psmux spike on the Windows machine decides it.
-- First piece of work: the probe script described in the scope note.
+- SSH targets, the probe script and the Windows preparations are built on the Mac (uncommitted until asked).
+- Open decision: psmux or WSL as the Windows backend. A psmux spike on the Windows machine decides it: run `node scripts/tmux-probe.mjs --bin psmux` there.
