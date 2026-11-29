@@ -176,6 +176,11 @@ body {
   font: 10px/14px ui-monospace, "SF Mono", Menlo, monospace;
 }
 
+/* The user is waiting on this one: it will call for them when it finishes. */
+.bird.watched .tag::before {
+  content: "\23F3\FE0E ";
+}
+
 .bird.in-pane .tag {
   left: auto;
   right: -4px;

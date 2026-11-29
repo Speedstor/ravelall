@@ -15,6 +15,7 @@ pub fn run() {
             control::tmux_new_window,
             control::tmux_name_bird,
             control::tmux_set_bird_state,
+            control::tmux_watch_bird,
             control::tmux_ask_window
         ])
         .build(tauri::generate_context!())

@@ -182,8 +182,9 @@ export function initOverlay(
   }
 
   /**
-   * Show the bird's options next to it: set its state by hand, or rename it.
-   * A state set here lasts until the agent's next hook writes its own.
+   * Show the bird's options next to it: set its state by hand, say that you
+   * are waiting on it, or rename it. A state set here lasts until the agent's
+   * next hook writes its own.
    */
   function openMenu(paneId: string) {
     closeMenu();
@@ -204,6 +205,13 @@ export function initOverlay(
     for (const state of ["waiting", "working", "idle"] as const) {
       if (state === bird.pane.agent) continue;
       item(`Set to ${state}`, () => void invoke("tmux_set_bird_state", { pane: paneId, agent: state }));
+    }
+    // Only while the agent has not finished: after that there is nothing to
+    // wait for.
+    if (bird.pane.watch) {
+      item("Stop waiting on it", () => void invoke("tmux_watch_bird", { pane: paneId, on: false }));
+    } else if (bird.pane.agent !== "idle") {
+      item("I'm waiting on it", () => void invoke("tmux_watch_bird", { pane: paneId, on: true }));
     }
     item("Rename", () => renameBird(paneId));
     layer.append(el);
@@ -423,6 +431,7 @@ export function initOverlay(
       birds.set(id, bird);
       bird.pane = pane;
       bird.tag.textContent = pane.name || tagText(pane.title);
+      bird.el.classList.toggle("watched", pane.watch);
       if (pane.agent === "waiting") {
         if (!waitingSince.has(id)) waitingSince.set(id, Date.now());
       }

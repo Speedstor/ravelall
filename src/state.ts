@@ -25,6 +25,8 @@ export interface TmuxPane {
   name: string;
   /** The session started from the cat, which knows about the others. */
   ask: boolean;
+  /** The user is waiting on it: it goes to waiting, not idle, when it finishes. */
+  watch: boolean;
   title: string;
 }
 

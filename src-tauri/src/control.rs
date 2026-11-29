@@ -52,6 +52,10 @@ struct Pane {
     /// True for the session started from the cat, which knows about the
     /// others (pane option @ravelall_ask, set by the hooks).
     ask: bool,
+    /// True when the user said they are waiting on this agent: when it
+    /// finishes, the hooks set it to waiting instead of idle (pane option
+    /// @ravelall_watch, 1 until then and "done" after).
+    watch: bool,
     /// The agent session's transcript file, recorded by the hooks.
     #[serde(skip)]
     transcript: String,
@@ -69,11 +73,11 @@ struct TmuxState {
     panes: Vec<Pane>,
 }
 
-const PANE_FORMAT: &str = "#{pane_id}\t#{window_id}\t#{pane_index}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{@ravelall_state}\t#{@ravelall_pid}\t#{?window_active,#{?window_zoomed_flag,#{pane_active},1},0}\t#{@ravelall_name}\t#{@ravelall_ask}\t#{@ravelall_transcript}\t#{pane_current_path}\t#{pane_title}";
+const PANE_FORMAT: &str = "#{pane_id}\t#{window_id}\t#{pane_index}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{@ravelall_state}\t#{@ravelall_pid}\t#{?window_active,#{?window_zoomed_flag,#{pane_active},1},0}\t#{@ravelall_name}\t#{@ravelall_ask}\t#{@ravelall_watch}\t#{@ravelall_transcript}\t#{pane_current_path}\t#{pane_title}";
 
 /// tmux tells us when this changes for any pane of the session, without the
 /// app polling. The value itself is not used: any change triggers a re-read.
-const SUBSCRIPTION: &str = "ravelall:%*:#{@ravelall_state} #{@ravelall_name} #{pane_title}";
+const SUBSCRIPTION: &str = "ravelall:%*:#{@ravelall_state} #{@ravelall_name} #{@ravelall_watch} #{pane_title}";
 
 /// What to do with the reply to a command we sent. tmux answers commands in
 /// the order they were sent, so a queue is enough to match them up.
@@ -189,8 +193,8 @@ fn parse_windows(lines: &[String]) -> Option<TmuxState> {
 fn parse_panes(lines: &[String]) -> Vec<Pane> {
     let mut panes = Vec::new();
     for line in lines {
-        let parts: Vec<&str> = line.splitn(15, '\t').collect();
-        let [id, window_id, index, left, top, width, height, agent, pid, visible, name, ask, transcript, path, title] =
+        let parts: Vec<&str> = line.splitn(16, '\t').collect();
+        let [id, window_id, index, left, top, width, height, agent, pid, visible, name, ask, watch, transcript, path, title] =
             parts[..]
         else {
             continue;
@@ -209,6 +213,7 @@ fn parse_panes(lines: &[String]) -> Vec<Pane> {
             visible: visible == "1",
             name: name.to_string(),
             ask: ask == "1",
+            watch: watch == "1",
             transcript: transcript.to_string(),
             path: path.to_string(),
             title: title.to_string(),
@@ -320,7 +325,7 @@ fn read_loop(
                         &format!("set-option -p -u -t '{pane}' @ravelall_state"),
                         Reply::Ignore,
                     );
-                    for option in ["@ravelall_pid", "@ravelall_transcript", "@ravelall_ask"] {
+                    for option in ["@ravelall_pid", "@ravelall_transcript", "@ravelall_ask", "@ravelall_watch"] {
                         sender.send(
                             &format!("set-option -p -u -t '{pane}' {option}"),
                             Reply::Ignore,
@@ -495,7 +500,8 @@ pub fn tmux_name_bird(
 }
 
 /// Set a bird's state by hand, from its menu. It is written where the hooks
-/// write it, so the agent's next hook replaces it.
+/// write it, so the agent's next hook replaces it. It also ends any "I'm
+/// waiting on it", which would otherwise turn idle back into waiting.
 #[tauri::command]
 pub fn tmux_set_bird_state(
     state: State<'_, ControlState>,
@@ -514,7 +520,30 @@ pub fn tmux_set_bird_state(
         &format!("set-option -p -t '{pane}' @ravelall_state {agent}"),
         Reply::Ignore,
     );
+    control.sender.lock().unwrap().send(
+        &format!("set-option -p -u -t '{pane}' @ravelall_watch"),
+        Reply::Ignore,
+    );
     // Show it at once rather than at tmux's next subscription check.
+    request_state(&control.sender);
+    Ok(())
+}
+
+/// "I'm waiting on it", from a bird's menu: when the agent finishes, its
+/// hooks set the pane to waiting instead of idle. `on: false` takes it back.
+#[tauri::command]
+pub fn tmux_watch_bird(state: State<'_, ControlState>, pane: String, on: bool) -> Result<(), String> {
+    if !is_id(&pane, '%') {
+        return Err(format!("not a pane id: {pane}"));
+    }
+    let command = if on {
+        format!("set-option -p -t '{pane}' @ravelall_watch 1")
+    } else {
+        format!("set-option -p -u -t '{pane}' @ravelall_watch")
+    };
+    let control = state.control.lock().unwrap();
+    let control = control.as_ref().ok_or("control client not running")?;
+    control.sender.lock().unwrap().send(&command, Reply::Ignore);
     request_state(&control.sender);
     Ok(())
 }
