@@ -4,6 +4,11 @@
 //
 //   node scripts/make-icon.mjs && npm run tauri icon src-tauri/app-icon.svg
 //
+// It also writes src-tauri/app-icon-ios.svg, for the iPad and iPhone icon:
+//
+//   npm run tauri icon src-tauri/app-icon-ios.svg -- -o <scratch folder> --ios-color "#16161a"
+//   cp <scratch folder>/ios/* src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
+//
 // Needs a Node that runs TypeScript files directly (22.18 or later).
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -29,3 +34,19 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" 
 `;
 writeFileSync(join(root, "src-tauri", "app-icon.svg"), svg);
 console.log("Wrote src-tauri/app-icon.svg");
+
+// The iPad and iPhone icon fills the whole square (the system rounds its
+// corners) and has no transparency; the crow is a little larger in it.
+const IOS_SCALE = 18;
+const iosX = (1024 - 40 * IOS_SCALE) / 2 + 8;
+const iosY = 200;
+const iosLedge = iosY + 31.2 * IOS_SCALE;
+const ios = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2d3a"/><stop offset="1" stop-color="#16161a"/></linearGradient></defs>
+<rect width="1024" height="1024" fill="url(#bg)"/>
+<rect x="${iosX - 60}" y="${iosLedge}" width="${40 * IOS_SCALE + 120}" height="22" rx="11" fill="#4a4a56"/>
+<g transform="translate(${iosX} ${iosY}) scale(${IOS_SCALE})">${crow}</g>
+</svg>
+`;
+writeFileSync(join(root, "src-tauri", "app-icon-ios.svg"), ios);
+console.log("Wrote src-tauri/app-icon-ios.svg");
