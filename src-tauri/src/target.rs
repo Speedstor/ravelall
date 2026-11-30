@@ -18,11 +18,11 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use portable_pty::CommandBuilder;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::direct::Address;
+use crate::direct::{Address, Login};
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Target {
     #[default]
@@ -41,6 +41,44 @@ pub enum Target {
 
 fn default_port() -> u16 {
     22
+}
+
+/// Why the terminal did not start. Most are a question the window puts to
+/// the user before trying again.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Refusal {
+    /// Something went wrong; `text` says what.
+    Message { text: String },
+    /// No machine is chosen, and this device cannot run tmux itself.
+    NoHost,
+    /// The host's key is new, or not the one recorded (`changed`). It is
+    /// trusted only when the user says so.
+    HostKey {
+        host: String,
+        fingerprint: String,
+        changed: bool,
+    },
+    /// The host did not take the app's key. `password` says whether it
+    /// would take a password, `wrong` that one was given and refused.
+    Login {
+        host: String,
+        password: bool,
+        wrong: bool,
+        public_key: String,
+    },
+}
+
+impl From<String> for Refusal {
+    fn from(text: String) -> Refusal {
+        Refusal::Message { text }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(text: &str) -> Refusal {
+        Refusal::Message { text: text.to_string() }
+    }
 }
 
 /// A command running on the target, with its input and output.
@@ -63,6 +101,8 @@ pub struct Terminal {
     pub wait: Box<dyn FnOnce() + Send>,
     /// The client's process id, when it runs on this computer.
     pub pid: Option<u32>,
+    /// True when the app's own SSH logged in with a password.
+    pub by_password: bool,
 }
 
 /// The remote terminal client prints its process id in this escape sequence
@@ -485,13 +525,33 @@ impl Target {
     /// The tmux client the window shows. `session` names a session (created
     /// if missing); without it the client attaches to the most recently
     /// used session, or creates "main" when the server has none.
-    pub fn terminal(&self, session: Option<&str>, cols: u16, rows: u16) -> Result<Terminal, String> {
+    /// `login` matters only to the app's own SSH.
+    pub fn terminal(
+        &self,
+        session: Option<&str>,
+        cols: u16,
+        rows: u16,
+        login: &Login,
+    ) -> Result<Terminal, Refusal> {
+        // A phone or tablet cannot start tmux or ssh. The simulator could,
+        // on the Mac it runs on, and would then show that Mac's own tmux.
+        if cfg!(mobile) && self.address().is_none() {
+            return Err(Refusal::NoHost);
+        }
         self.check()?;
         match self.address() {
-            Some(address) => {
-                crate::direct::terminal(&address, &remote_terminal_line(session), cols, rows)
-            }
-            None => crate::pty::process_terminal(self.terminal_command(session)?, cols, rows),
+            Some(address) => crate::direct::terminal(
+                &address,
+                &remote_terminal_line(session),
+                cols,
+                rows,
+                login,
+            ),
+            None => Ok(crate::pty::process_terminal(
+                self.terminal_command(session)?,
+                cols,
+                rows,
+            )?),
         }
     }
 

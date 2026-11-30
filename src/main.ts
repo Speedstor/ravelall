@@ -6,7 +6,20 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
-import { hideEnded, offerHooks, saveConnection, savedConnection, showEnded, type Connection } from "./connect";
+import {
+  hideEnded,
+  mobile,
+  offerHooks,
+  offerKey,
+  rememberHost,
+  saveConnection,
+  savedConnection,
+  showEnded,
+  showLogin,
+  targetLabel,
+  type Connection,
+  type Target,
+} from "./connect";
 import { initOverlay } from "./overlay";
 import type { TmuxState } from "./state";
 import { initTabBar } from "./tabbar";
@@ -130,40 +143,131 @@ async function start() {
     renderTabs(empty);
     overlay.update(empty);
   }
-  async function connect(connection: Connection | null) {
+  /** What the user answered to an earlier refusal. */
+  interface Answers {
+    password?: string;
+    /** The fingerprint of the host key they said to trust. */
+    trust?: string;
+  }
+  /** Why the terminal did not start (see `Refusal` in src-tauri/src/target.rs). */
+  type Refusal =
+    | { kind: "message"; text: string }
+    | { kind: "no-host" }
+    | { kind: "host-key"; host: string; fingerprint: string; changed: boolean }
+    | { kind: "login"; host: string; password: boolean; wrong: boolean; public_key: string };
+  interface Started {
+    target: Target;
+    by_password: boolean;
+  }
+  const onMobile = await mobile;
+
+  async function connect(connection: Connection | null, answers: Answers = {}) {
     current = connection;
     const mine = ++attempt;
     hideEnded();
     term.reset();
-    tabBar.notice("");
+    const label = targetLabel(connection?.target);
+    // Logging in over the network can take a few seconds.
+    tabBar.notice(label ? `connecting to ${label}…` : "");
     // Nothing from the machine shown before may stay on screen.
-    clear(connection?.target.kind === "ssh" ? connection.target.host : "");
+    clear(label);
 
     // A client that was replaced may still send its last bytes: drop them.
     const output = new Channel<ArrayBuffer>();
     output.onmessage = (bytes) => {
       if (mine === attempt) term.write(new Uint8Array(bytes));
     };
-    await invoke("pty_start", {
-      cols: term.cols,
-      rows: term.rows,
-      onOutput: output,
-      target: connection?.target ?? null,
-      session: connection?.session || null,
-    });
+    let started: Started;
+    try {
+      started = await invoke<Started>("pty_start", {
+        cols: term.cols,
+        rows: term.rows,
+        onOutput: output,
+        target: connection?.target ?? null,
+        session: connection?.session || null,
+        password: answers.password ?? null,
+        trust: answers.trust ?? null,
+      });
+    } catch (e) {
+      if (mine !== attempt) return;
+      tabBar.notice("");
+      const refusal: Refusal =
+        e && typeof e === "object" && "kind" in e ? (e as Refusal) : { kind: "message", text: String(e) };
+      refused(connection, answers, refusal);
+      return;
+    }
+    if (mine !== attempt) return;
+    tabBar.notice("");
+    // The app may have picked the machine itself (RAVELALL_DIRECT): keep
+    // what it picked, so that Reconnect goes to the same place.
+    if (started.target.kind !== "local") {
+      current = { target: started.target, session: connection?.session ?? "" };
+    }
+    rememberHost(started.target);
+    if (started.by_password) offerKey(targetLabel(started.target));
     term.focus();
   }
 
+  /** The terminal did not start: put the question, or the reason, to the user. */
+  function refused(connection: Connection | null, answers: Answers, refusal: Refusal) {
+    const again = (more: Answers) => void connect(connection, { ...answers, ...more });
+    const cancel = () => ended("Not connected.");
+    switch (refusal.kind) {
+      case "no-host":
+        showEnded("This device cannot run tmux itself. Choose a machine to show.", [
+          ["Choose a machine", () => tabBar.pick()],
+        ]);
+        tabBar.pick();
+        break;
+      case "host-key":
+        showEnded(
+          refusal.changed
+            ? `The key of ${refusal.host} is NOT the one recorded for it.\n` +
+                `New fingerprint: ${refusal.fingerprint}\n` +
+                "This happens when the machine was reinstalled, and also when something sits " +
+                "between you and it. Trust the new key only if you know why it changed."
+            : `First connection to ${refusal.host}.\n` +
+                `Its key has the fingerprint ${refusal.fingerprint}\n` +
+                "Trust it only if that is the machine you expect.",
+          [
+            [refusal.changed ? "Trust the new key" : "Trust this key", () => again({ trust: refusal.fingerprint })],
+            ["Cancel", cancel],
+          ],
+        );
+        break;
+      case "login":
+        showLogin(
+          (refusal.wrong
+            ? `${refusal.host} did not accept that password.`
+            : `${refusal.host} did not accept this device's key.`) +
+            (refusal.password ? "" : " It does not take passwords."),
+          { password: refusal.password, publicKey: refusal.public_key },
+          (password) => again({ password }),
+          () => again({ password: undefined }),
+          cancel,
+        );
+        break;
+      case "message": {
+        const local = !connection || connection.target.kind === "local";
+        if (local && !onMobile) fatal(refusal.text);
+        else ended(refusal.text);
+      }
+    }
+  }
+
+  /** Not connected, with the reason: offer what to do next. */
   function ended(message: string) {
     const local = () => {
       saveConnection(null);
-      connect(null).catch(fatal);
+      void connect(null);
     };
-    showEnded(message, [
-      ["Reconnect", () => connect(current).catch((e) => ended(String(e)))],
-      ["This computer", local],
-      ["Quit", () => void invoke("app_quit")],
-    ]);
+    const actions: [string, () => void][] = [];
+    if (current) actions.push(["Reconnect", () => void connect(current)]);
+    if (!onMobile) actions.push(["This computer", local]);
+    actions.push(["Other machine", () => tabBar.pick()]);
+    // An app on a phone or tablet is not quit from inside.
+    if (!onMobile) actions.push(["Quit", () => void invoke("app_quit")]);
+    showEnded(message, actions);
   }
   // A remote terminal client ended: detached, login failed, connection lost.
   await listen<{ host: string }>("pty-exit", (event) => {
@@ -171,9 +275,7 @@ async function start() {
     ended(`The connection to ${event.payload.host} ended.`);
   });
 
-  const saved = savedConnection();
-  if (saved) await connect(saved).catch((e) => ended(String(e)));
-  else await connect(null);
+  await connect(savedConnection());
 
   term.onData((data) => void invoke("pty_write", { data }));
   // Mouse reports and other non-UTF-8 input arrive as a binary string.

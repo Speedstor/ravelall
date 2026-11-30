@@ -16,16 +16,18 @@ Written 2026-11-29. The user chose a native iPad app over serving the Mac app's 
    - A mobile app gets no environment variables. A debug build reads its `RAVELALL_…` test settings from `src-tauri/dev-settings.env` (not in git) at compile time, through `build.rs`.
    - A killed `tauri ios dev` can leave its Vite server behind on port 1420; the next run then fails with "failed to connect to the Tauri CLI". Kill that Vite process.
    - Still open from this step: iOS icons, leaving `portable-pty` and the process code out of the iOS build, and a first screen when no host is chosen (today it shows an error).
-3. **Login screen.** Host list, key generation or import kept in the Keychain, password and passphrase prompts, a question on a host's first key. Replaces `RAVELALL_SSH_KEY` and the silent first-sight acceptance.
+3. **Login screen.** Built 2026-11-29, uncommitted; described in `DESIGN.md` ("SSH from inside the app"). A question before trusting a host's key, the app's own key (Keychain on the iPad), password login, an offer to add the key to the host, a picker of machines for the iPad, and a first screen when none is chosen. Left out: importing keys, passphrases, storing passwords, forgetting a machine.
 4. **Touch and keyboard.** An extra key row (Esc, Ctrl, Tab, arrows), layout that moves with the on-screen keyboard, touch versions of the `mousedown` and `dblclick` handlers, scrolling and selection in xterm.js, rotation, Split View, safe areas.
 5. **Background and return.** Reconnect without asking when the app comes back; fix the status line staying off after a dropped connection.
 6. **On a real iPad.** A free Apple ID installs for 7 days at a time; the paid developer account ($99 a year) is needed for longer installs and TestFlight. The user is willing to pay and has not enrolled yet (2026-11-29).
 
 Dropped on the iPad: "This computer" as a target, the session started from the cat, `hooks/install.mjs`. A waiting bird cannot alert while the app is in the background without a push server; not planned.
 
-## Not tested after step 1
+## Not tested
 
-- "This computer" and the system-ssh target in the window after the refactor (they compile, and the hooks unit test passes).
+- The login flow by hand, with taps: on the simulator only its first panel was seen (the changed-key warning, with the right fingerprint).
+- A password login to a real OpenSSH server (the test server takes none; the test in `cargo test` uses a stand-in).
+- "This computer" and the system-ssh target in a Mac window after the refactor (they compile, and the unit tests pass).
 - The hooks prompt and its install through the app's own SSH.
 - A connection that drops rather than detaches.
-- RSA keys, keys with a passphrase.
+- RSA keys.

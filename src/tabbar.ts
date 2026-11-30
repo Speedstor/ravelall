@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { togglePicker, type Connection } from "./connect";
+import { pickerOpen, togglePicker, type Connection } from "./connect";
 import { PERCH_SLOT, type TmuxState } from "./state";
 
 /**
@@ -10,7 +10,12 @@ export function initTabBar(
   bar: HTMLElement,
   refocus: () => void,
   connect: (connection: Connection) => void,
-): { render: (state: TmuxState) => void; notice: (text: string) => void } {
+): {
+  render: (state: TmuxState) => void;
+  notice: (text: string) => void;
+  /** Open the picker of machines, if it is not open. */
+  pick: () => void;
+} {
   // Clicking the bar must not take keyboard focus away from the terminal.
   bar.addEventListener("mousedown", (e) => e.preventDefault());
 
@@ -90,5 +95,11 @@ export function initTabBar(
     );
   }
 
-  return { render, notice: (text) => (notice.textContent = text) };
+  return {
+    render,
+    notice: (text) => (notice.textContent = text),
+    pick: () => {
+      if (!pickerOpen()) void togglePicker(session, host, connect, refocus);
+    },
+  };
 }

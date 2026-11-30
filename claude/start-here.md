@@ -14,4 +14,4 @@ Notes written by Claude Code for rereading later. They record scoping, research 
 - The macOS app is built through all four steps in `DESIGN.md`.
 - SSH targets, the probe script, the Windows preparations and the in-app hooks prompt are built on the Mac and pushed (`6bda0a0`).
 - Open decision: psmux or WSL as the Windows backend. A psmux spike on the Windows machine decides it: run `node scripts/tmux-probe.mjs --bin psmux` there.
-- iPad: the user chose a native app (2026-11-29). Steps 1 and 2 are done and uncommitted: SSH from inside the app, and the app running on the iPad simulator against a test server. Next is the login screen; see `ipad-port-scope.md`.
+- iPad: the user chose a native app (2026-11-29). Steps 1 and 2 are committed (`9969ce0`): SSH from inside the app, and the app running on the iPad simulator. Step 3, the login screen, is built and uncommitted. Next is touch and the keyboard; see `ipad-port-scope.md`.

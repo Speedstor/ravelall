@@ -15,6 +15,8 @@ pub fn run() {
             pty::pty_write,
             pty::pty_resize,
             pty::app_quit,
+            pty::app_info,
+            pty::ssh_key_install,
             target::ssh_hosts,
             hooks::hooks_status,
             hooks::hooks_install,

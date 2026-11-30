@@ -24,12 +24,16 @@ portable-pty = "0.9.0"
 tauri-plugin-clipboard-manager = "2.5.0"
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
 tokio = { version = "1", features = ["sync", "rt", "time", "macros", "rt-multi-thread"] }
+rand = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+security-framework = "3"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

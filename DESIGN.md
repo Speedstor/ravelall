@@ -121,13 +121,17 @@ Not yet confirmed by the user. iPadOS cannot start programs, so the system `ssh`
 - One connection carries the terminal, the control client and one-off commands, each on a channel of its own. It is made when the terminal starts and dropped when the terminal ends.
 - The rest of the backend no longer starts processes itself. It asks the target for a terminal, a pipe or a command's output (`src-tauri/src/target.rs`), and the target uses a process or a channel.
 - The commands sent to the other machine are the same as with the system `ssh`, so the process-id marker, the liveness check and the hooks prompt work unchanged.
-- Host keys: a host seen for the first time is recorded in `known-hosts.json` in the app's config folder and accepted without a question; a host whose key has changed is refused. Asking on first sight belongs to the login screen, which is not built.
-- Login: only a private key file named by `RAVELALL_SSH_KEY`, without a passphrase. Keys kept by the app, passwords, `~/.ssh/config`, agents and jump hosts are not there.
-- No way to pick it in the window yet. `RAVELALL_DIRECT=user@host[:port]` picks it at launch and wins over a remembered choice.
+- Host keys (changed 2026-11-29 with the login screen): a new host is not trusted unasked. A panel shows the key's fingerprint, and the key is recorded in `known-hosts.json` in the app's config folder only after "Trust this key". A host whose key differs from the recorded one gets a stronger warning and "Trust the new key".
+- The app's key: each copy of the app makes one ed25519 key the first time it logs in. It is kept in the Keychain on an iPad or iPhone, and as a file only the user can read (`ssh-key` in the app's config folder) elsewhere. The private half never leaves the device; there is no import of other keys.
+- Login order: the app's key; if the host refuses it, a panel asks for a password where the host takes one (as `password`, or as its keyboard-interactive question) and shows the app's public key with a Copy button. Passwords are not stored.
+- After a password login the app offers to add its public key to `~/.ssh/authorized_keys` on that machine (Add key, Not now, Don't ask again). It writes only after a yes and does not add a key that is already there.
+- Picking: on a phone or tablet the picker lists the machines logged in to before and takes `user@host` or `user@host:port`. With no machine chosen the app says so and opens the picker. On the Mac what is typed still goes to the system `ssh`; `RAVELALL_DIRECT=user@host[:port]` picks the app's own SSH at launch and wins over a remembered choice. `RAVELALL_SSH_KEY` names a key file to try first (for tests).
+- Not there: `~/.ssh/config`, agents, jump hosts, keys with a passphrase, forgetting a machine from the list.
 - Phone and tablet builds accept only this kind of target. The iPad simulator runs on the Mac and could otherwise start the Mac's own tmux.
 - A debug build for a phone or tablet takes its `RAVELALL_…` settings from `src-tauri/dev-settings.env` (not in git) at compile time, because such an app has no environment to read.
 - Runs on the iPad simulator (2026-11-29): `npm run tauri ios dev "iPad Pro 11-inch (M5)"`; the Xcode project is in `src-tauri/gen/apple`.
 - Checked on the Mac against a private sshd on a throwaway tmux server: terminal, typing, tab bar, a waiting bird, removal of a dead agent, detaching (status line comes back, the panel offers Reconnect).
+- The login questions are covered by a test against an SSH server inside the test (`cargo test`), and the panels by driving the page with a stand-in backend. Not yet done by hand: the whole flow with taps on the simulator, and a password login to a real OpenSSH.
 
 `scripts/tmux-probe.mjs` checks that a tmux does everything the app asks of it, on its own throwaway server: `node scripts/tmux-probe.mjs`, `--ssh <host>` for another machine, `--bin psmux` for a stand-in. On tmux 3.8 all 29 checks pass (2026-11-29).
 

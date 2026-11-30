@@ -9,9 +9,10 @@ use std::sync::{Arc, Mutex};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::target::{valid_session, Target, Terminal, PID_MARKER};
+use crate::direct::Login;
+use crate::target::{quote, valid_session, Refusal, Target, Terminal, PID_MARKER};
 
 /// What is kept of the terminal while its output is being read.
 struct Pty {
@@ -84,19 +85,56 @@ impl PidScan {
     }
 }
 
+/// What the window learns when the terminal has started.
+#[derive(Serialize)]
+pub struct Started {
+    /// Where tmux runs, as chosen here when the window left it open.
+    target: Target,
+    /// The app's own SSH logged in with a password, so the window may offer
+    /// to put the app's key on the host.
+    by_password: bool,
+}
+
 /// Start the terminal client. `target` says where tmux runs (default: the
-/// RAVELALL_SSH host, else this computer) and `session` which session to
-/// show (default: RAVELALL_SESSION, else the most recently used one).
+/// RAVELALL_DIRECT or RAVELALL_SSH host, else this computer) and `session`
+/// which session to show (default: RAVELALL_SESSION, else the most recently
+/// used one). `password` and `trust` (the fingerprint of a host key the
+/// user accepted) answer an earlier refusal.
+///
+/// Logging in over the network takes time, so the work runs on a thread of
+/// its own and the window stays responsive.
 #[tauri::command]
-pub fn pty_start(
+pub async fn pty_start(
     app: AppHandle,
-    state: State<'_, PtyState>,
     cols: u16,
     rows: u16,
     on_output: Channel<InvokeResponseBody>,
     target: Option<Target>,
     session: Option<String>,
-) -> Result<(), String> {
+    password: Option<String>,
+    trust: Option<String>,
+) -> Result<Started, Refusal> {
+    let (done, result) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let login = Login { password, trust };
+        let _ = done.send(start(app, cols, rows, on_output, target, session, login));
+    });
+    result
+        .await
+        .unwrap_or_else(|_| Err("the terminal could not be started".into()))
+}
+
+fn start(
+    app: AppHandle,
+    cols: u16,
+    rows: u16,
+    on_output: Channel<InvokeResponseBody>,
+    target: Option<Target>,
+    session: Option<String>,
+    login: Login,
+) -> Result<Started, Refusal> {
+    let holder = app.clone();
+    let state = holder.state::<PtyState>();
     // RAVELALL_DIRECT is for trying the app's own SSH: at launch it wins
     // over a remembered choice. Later choices in the window are followed.
     static LAUNCH: std::sync::Once = std::sync::Once::new();
@@ -107,7 +145,6 @@ pub fn pty_start(
         }
     });
     let target = target.unwrap_or_else(Target::from_env);
-    target.check()?;
     let session = session
         .filter(|s| !s.is_empty())
         .or_else(|| crate::target::setting("RAVELALL_SESSION"));
@@ -115,7 +152,8 @@ pub fn pty_start(
         if !valid_session(name) {
             return Err(format!(
                 "not a session name (letters, digits, - and _ only): {name}"
-            ));
+            )
+            .into());
         }
     }
 
@@ -138,8 +176,10 @@ pub fn pty_start(
         end,
         wait,
         pid,
-    } = target.terminal(session.as_deref(), cols, rows)?;
+        by_password,
+    } = target.terminal(session.as_deref(), cols, rows, &login)?;
     *state.target.lock().unwrap() = target.clone();
+    let started = target.clone();
 
     // The control client needs the tmux client's process id on the machine
     // tmux runs on. Locally that is our child; a remote client reports its
@@ -190,7 +230,10 @@ pub fn pty_start(
     });
 
     *slot = Some(Pty { writer, resize, end });
-    Ok(())
+    Ok(Started {
+        target: started,
+        by_password,
+    })
 }
 
 /// Run `cmd` in a pseudo-terminal on this computer.
@@ -231,6 +274,7 @@ pub fn process_terminal(cmd: CommandBuilder, cols: u16, rows: u16) -> Result<Ter
             let _ = child.wait();
         }),
         pid,
+        by_password: false,
     })
 }
 
@@ -249,6 +293,44 @@ pub fn pty_resize(state: State<'_, PtyState>, cols: u16, rows: u16) -> Result<()
     let slot = state.pty.lock().unwrap();
     let pty = slot.as_ref().ok_or("pty not started")?;
     (pty.resize)(cols, rows)
+}
+
+/// What kind of device the app runs on.
+#[derive(Serialize)]
+pub struct AppInfo {
+    /// A phone or tablet: it cannot run tmux or ssh, only the app's own SSH.
+    mobile: bool,
+}
+
+#[tauri::command]
+pub fn app_info() -> AppInfo {
+    AppInfo { mobile: cfg!(mobile) }
+}
+
+/// Put the app's public key into `~/.ssh/authorized_keys` on the machine
+/// shown, so that the next login needs no password. Called only after the
+/// user said yes in the window. A key that is there already is not added
+/// again.
+#[tauri::command]
+pub async fn ssh_key_install(app: AppHandle) -> Result<(), String> {
+    let (done, result) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let target = app.state::<PtyState>().target();
+        let work = || {
+            let key = crate::direct::public_key()?;
+            let file = "\"$HOME/.ssh/authorized_keys\"";
+            let script = format!(
+                "mkdir -p \"$HOME/.ssh\" && chmod 700 \"$HOME/.ssh\" && touch {file} && \
+                 chmod 600 {file} && {{ grep -qxF {key} {file} || printf '%s\\n' {key} >> {file}; }}",
+                key = quote(&key)
+            );
+            target.shell_output(&script, "").map(|_| ())
+        };
+        let _ = done.send(work());
+    });
+    result
+        .await
+        .unwrap_or_else(|_| Err("the key could not be installed".into()))
 }
 
 /// Quit the app (from the "connection ended" panel).

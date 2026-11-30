@@ -463,3 +463,59 @@ body.remote .cat .ask {
   color: #ececf1;
   background: #34343d;
 }
+
+/* The login panel: lines one under the other, a password field, the app's
+   public key to copy. */
+.ended.login {
+  flex-direction: column;
+  align-items: stretch;
+  width: min(72ch, calc(100% - 24px));
+  padding: 6px 8px 6px 10px;
+}
+
+.ended.login div {
+  justify-content: flex-end;
+}
+
+.ended input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 6px;
+  border: 1px solid #4a4a56;
+  border-radius: 3px;
+  outline: none;
+  background: #16161a;
+  color: #ececf1;
+  font: inherit;
+}
+
+.ended input:focus {
+  border-color: #8b8b96;
+}
+
+.ended code {
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: #1f1f25;
+  color: #ececf1;
+  font: inherit;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+/* What was typed in the picker is not `user@host`. */
+.picker input.invalid {
+  border-color: #b4553c;
+}
+
+/* Room for "user@host:port" where that is the only way to name a machine. */
+.picker.wide {
+  min-width: 36ch;
+}
+
+.picker button.go {
+  margin: 2px;
+  border: 1px solid #4a4a56;
+  text-align: center;
+}
