@@ -5,6 +5,8 @@ Written 2026-11-29 from a scoping conversation. Nothing here has been built yet.
 ## Progress
 
 - 2026-11-29: steps 1 to 3 of "Order of work" are built on the Mac and described in `DESIGN.md` ("Where tmux runs" and "Running off the Mac"). The Windows parts were not compiled or run. Next is step 4, the psmux spike on the Windows machine: `node scripts/tmux-probe.mjs --bin psmux`.
+- 2026-11-29: the app now asks before installing Claude Code hooks on the machine tmux runs on, and installing twice changes nothing (`src-tauri/src/hooks.rs`, described in `DESIGN.md`). It works through shell commands, so it covers this Mac and SSH hosts but not a local Windows machine; the Windows hook is still to be designed after the spike.
+- Not yet tested: the picker and panel buttons by hand, a password or host-key prompt, a connection that drops rather than detaches, the hooks prompt on screen and its install over SSH, and any Windows compile.
 - Found while building: without `-u` and without a UTF-8 locale, tmux replaces the tabs between format fields with underscores. The app always passes `-u`; anything else that parses tmux output over SSH must too.
 - Found while building: `run-shell` output on a control client arrives as a plain line after the reply block, not inside it.
 

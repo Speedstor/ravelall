@@ -7,7 +7,6 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -91,7 +90,7 @@ enum Reply {
 }
 
 struct Sender {
-    stdin: ChildStdin,
+    stdin: Box<dyn Write + Send>,
     pending: VecDeque<Reply>,
     /// Sessions whose tmux status line this app turned off. The app draws
     /// its own bar; the setting is undone when the app quits.
@@ -115,7 +114,8 @@ impl Sender {
 }
 
 struct Control {
-    child: Child,
+    /// Stops the control client.
+    end: Box<dyn FnMut() + Send>,
     sender: Arc<Mutex<Sender>>,
     target: Target,
 }
@@ -123,24 +123,16 @@ struct Control {
 #[derive(Default)]
 pub struct ControlState {
     control: Mutex<Option<Control>>,
+    /// Held for the whole of a stop, so that a second caller returns only
+    /// once the first has finished. The terminal's end waits on this before
+    /// it drops a connection the stop still needs.
+    stopping: Mutex<()>,
 }
 
 /// Run one tmux command to completion and return its output. Over SSH this
 /// only works while the terminal's connection is up.
 fn oneshot(target: &Target, args: &[&str]) -> Option<String> {
-    if !target.reachable() {
-        return None;
-    }
-    let out = target
-        .tmux_command(args)
-        .ok()?
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    target.tmux_output(args)
 }
 
 /// Find the PTY client by its process id on the machine tmux runs on.
@@ -265,20 +257,14 @@ fn spawn_control(
     pty_client: String,
     session_id: &str,
 ) -> Result<(), String> {
-    let mut child = target
-        // no-output: do not send pane output. ignore-size: this client's
-        // size must not influence window size.
-        .tmux_command(&["-C", "attach-session", "-t", session_id, "-f", "no-output,ignore-size"])?
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    // no-output: do not send pane output. ignore-size: this client's size
+    // must not influence window size.
+    let pipe = target
+        .tmux_pipe(&["-C", "attach-session", "-t", session_id, "-f", "no-output,ignore-size"])
         .map_err(|e| format!("could not start control client: {e}"))?;
-
-    let stdin = child.stdin.take().ok_or("control client has no stdin")?;
-    let stdout = child.stdout.take().ok_or("control client has no stdout")?;
+    let stdout = pipe.reader;
     let sender = Arc::new(Mutex::new(Sender {
-        stdin,
+        stdin: pipe.writer,
         pending: VecDeque::new(),
         status_hidden: Vec::new(),
     }));
@@ -286,12 +272,11 @@ fn spawn_control(
 
     let state = app.state::<ControlState>();
     if let Some(mut old) = state.control.lock().unwrap().replace(Control {
-        child,
+        end: pipe.end,
         sender: sender.clone(),
         target: target.clone(),
     }) {
-        let _ = old.child.kill();
-        let _ = old.child.wait();
+        (old.end)();
     }
 
     let app = app.clone();
@@ -780,6 +765,7 @@ pub fn stop(app: &AppHandle) {
 /// (a control client that has since been replaced is left alone).
 fn stop_if(app: &AppHandle, only: Option<&Arc<Mutex<Sender>>>) {
     let state = app.state::<ControlState>();
+    let _stopping = state.stopping.lock().unwrap();
     let control = {
         let mut slot = state.control.lock().unwrap();
         let wanted = match (slot.as_ref(), only) {
@@ -797,8 +783,7 @@ fn stop_if(app: &AppHandle, only: Option<&Arc<Mutex<Sender>>>) {
         for id in hidden {
             let _ = oneshot(&control.target, &["set-option", "-u", "-t", &id, "status"]);
         }
-        let _ = control.child.kill();
-        let _ = control.child.wait();
+        (control.end)();
     }
 }
 

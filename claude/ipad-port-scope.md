@@ -1,0 +1,31 @@
+# iPad port: scope notes
+
+Written 2026-11-29. The user chose a native iPad app over serving the Mac app's page to Safari.
+
+## What the iPad can and cannot do
+
+- It cannot start programs: no tmux, no system `ssh`, no pseudo-terminal. The iPad app is a viewer for tmux on another machine, over SSH from inside the app.
+- Tauri 2 builds for iPadOS, and the window is already a web page, so xterm.js, the overlay, the perch strip and the tab bar carry over.
+- Everything the app asks of tmux runs on the tmux machine and stays as it is.
+
+## Order of work
+
+1. **SSH from inside the app.** Built on the Mac 2026-11-29, uncommitted; described in `DESIGN.md` ("SSH from inside the app").
+2. **Onto the iPad simulator.** Done 2026-11-29, uncommitted. `npm run tauri ios init` made the Xcode project in `src-tauri/gen/apple`; the backend compiled for iOS unchanged. Installed for it: Rust's iOS targets, libimobiledevice and CocoaPods through Homebrew; `xcode-select` now points at Xcode. Run with `npm run tauri ios dev "iPad Pro 11-inch (M5)"`. The app showed the test tmux through its own SSH, with the tab bar and the cat.
+   - The simulator runs on the Mac and can start the Mac's programs. The first run had no target, started the Mac's `tmux` and attached to the user's real session for about ten minutes before it was stopped; nothing was left changed. Mobile builds now refuse every target but `direct`.
+   - A mobile app gets no environment variables. A debug build reads its `RAVELALL_…` test settings from `src-tauri/dev-settings.env` (not in git) at compile time, through `build.rs`.
+   - A killed `tauri ios dev` can leave its Vite server behind on port 1420; the next run then fails with "failed to connect to the Tauri CLI". Kill that Vite process.
+   - Still open from this step: iOS icons, leaving `portable-pty` and the process code out of the iOS build, and a first screen when no host is chosen (today it shows an error).
+3. **Login screen.** Host list, key generation or import kept in the Keychain, password and passphrase prompts, a question on a host's first key. Replaces `RAVELALL_SSH_KEY` and the silent first-sight acceptance.
+4. **Touch and keyboard.** An extra key row (Esc, Ctrl, Tab, arrows), layout that moves with the on-screen keyboard, touch versions of the `mousedown` and `dblclick` handlers, scrolling and selection in xterm.js, rotation, Split View, safe areas.
+5. **Background and return.** Reconnect without asking when the app comes back; fix the status line staying off after a dropped connection.
+6. **On a real iPad.** A free Apple ID installs for 7 days at a time; the paid developer account ($99 a year) is needed for longer installs and TestFlight. The user is willing to pay and has not enrolled yet (2026-11-29).
+
+Dropped on the iPad: "This computer" as a target, the session started from the cat, `hooks/install.mjs`. A waiting bird cannot alert while the app is in the background without a push server; not planned.
+
+## Not tested after step 1
+
+- "This computer" and the system-ssh target in the window after the refactor (they compile, and the hooks unit test passes).
+- The hooks prompt and its install through the app's own SSH.
+- A connection that drops rather than detaches.
+- RSA keys, keys with a passphrase.

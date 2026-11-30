@@ -7,9 +7,11 @@ Notes written by Claude Code for rereading later. They record scoping, research 
 | File | What it covers | Written |
 |---|---|---|
 | [windows-port-and-ssh-scope.md](windows-port-and-ssh-scope.md) | Windows port and SSH-to-tmux feature: psmux findings, the spike, Mac groundwork, order of work | 2026-11-29 |
+| [ipad-port-scope.md](ipad-port-scope.md) | iPad app: what changes, order of work, what is built | 2026-11-29 |
 
 ## Current state (2026-11-29)
 
 - The macOS app is built through all four steps in `DESIGN.md`.
-- SSH targets, the probe script and the Windows preparations are built on the Mac (uncommitted until asked).
+- SSH targets, the probe script, the Windows preparations and the in-app hooks prompt are built on the Mac and pushed (`6bda0a0`).
 - Open decision: psmux or WSL as the Windows backend. A psmux spike on the Windows machine decides it: run `node scripts/tmux-probe.mjs --bin psmux` there.
+- iPad: the user chose a native app (2026-11-29). Steps 1 and 2 are done and uncommitted: SSH from inside the app, and the app running on the iPad simulator against a test server. Next is the login screen; see `ipad-port-scope.md`.

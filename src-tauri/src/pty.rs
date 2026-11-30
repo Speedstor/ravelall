@@ -1,22 +1,23 @@
-//! PTY client: runs a normal tmux client in a pseudo-terminal and passes
-//! bytes both ways between it and xterm.js in the webview. The client is
-//! `tmux` itself, or `ssh` running tmux on another machine.
+//! PTY client: runs a normal tmux client in a terminal and passes bytes both
+//! ways between it and xterm.js in the webview. The client is `tmux` itself
+//! or `ssh` running tmux on another machine, in a pseudo-terminal here; or
+//! tmux in a terminal on the other machine, reached by the app's own SSH.
 
-use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use portable_pty::{native_pty_system, ChildKiller, MasterPty, PtySize};
+use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, State};
 
-use crate::target::{valid_session, Target, PID_MARKER};
+use crate::target::{valid_session, Target, Terminal, PID_MARKER};
 
+/// What is kept of the terminal while its output is being read.
 struct Pty {
-    master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
-    killer: Box<dyn ChildKiller + Send + Sync>,
+    writer: Box<dyn std::io::Write + Send>,
+    resize: Box<dyn Fn(u16, u16) -> Result<(), String> + Send>,
+    end: Box<dyn FnMut() + Send>,
 }
 
 #[derive(Default)]
@@ -96,11 +97,20 @@ pub fn pty_start(
     target: Option<Target>,
     session: Option<String>,
 ) -> Result<(), String> {
+    // RAVELALL_DIRECT is for trying the app's own SSH: at launch it wins
+    // over a remembered choice. Later choices in the window are followed.
+    static LAUNCH: std::sync::Once = std::sync::Once::new();
+    let mut target = target;
+    LAUNCH.call_once(|| {
+        if crate::target::setting("RAVELALL_DIRECT").is_some() {
+            target = None;
+        }
+    });
     let target = target.unwrap_or_else(Target::from_env);
     target.check()?;
     let session = session
         .filter(|s| !s.is_empty())
-        .or_else(|| std::env::var("RAVELALL_SESSION").ok());
+        .or_else(|| crate::target::setting("RAVELALL_SESSION"));
     if let Some(name) = &session {
         if !valid_session(name) {
             return Err(format!(
@@ -118,39 +128,28 @@ pub fn pty_start(
     // is not affected.
     crate::control::stop(&app);
     if let Some(mut old) = slot.take() {
-        let _ = old.killer.kill();
+        (old.end)();
     }
 
-    let cmd = target.terminal_command(session.as_deref())?;
+    let Terminal {
+        mut reader,
+        writer,
+        resize,
+        end,
+        wait,
+        pid,
+    } = target.terminal(session.as_deref(), cols, rows)?;
     *state.target.lock().unwrap() = target.clone();
-    let pair = native_pty_system()
-        .openpty(pty_size(cols, rows))
-        .map_err(|e| format!("openpty failed: {e}"))?;
-    let mut child = pair
-        .slave
-        .spawn_command(cmd)
-        .map_err(|e| format!("could not start the terminal client: {e}"))?;
-    // Close our copy of the slave end so the reader sees EOF when it exits.
-    drop(pair.slave);
 
-    let killer = child.clone_killer();
     // The control client needs the tmux client's process id on the machine
     // tmux runs on. Locally that is our child; a remote client reports its
     // own in the terminal output.
     let mut scan = None;
     if target.is_remote() {
         scan = Some(PidScan::default());
-    } else if let Some(pid) = child.process_id() {
+    } else if let Some(pid) = pid {
         crate::control::start(app.clone(), target.clone(), pid);
     }
-    let mut reader = pair
-        .master
-        .try_clone_reader()
-        .map_err(|e| format!("pty reader: {e}"))?;
-    let writer = pair
-        .master
-        .take_writer()
-        .map_err(|e| format!("pty writer: {e}"))?;
 
     let current = state.generation.clone();
     std::thread::spawn(move || {
@@ -174,7 +173,7 @@ pub fn pty_start(
                 }
             }
         }
-        let _ = child.wait();
+        wait();
         // The client ended. A replaced client says nothing. A local one
         // (detach, or the last session closed) quits the app; a remote one
         // leaves the window open so the user can reconnect.
@@ -183,18 +182,56 @@ pub fn pty_start(
         }
         if target.is_remote() {
             crate::control::stop(&app);
+            target.hang_up();
             let _ = app.emit("pty-exit", PtyExit { host: target.label() });
         } else {
             app.exit(0);
         }
     });
 
-    *slot = Some(Pty {
-        master: pair.master,
-        writer,
-        killer,
-    });
+    *slot = Some(Pty { writer, resize, end });
     Ok(())
+}
+
+/// Run `cmd` in a pseudo-terminal on this computer.
+pub fn process_terminal(cmd: CommandBuilder, cols: u16, rows: u16) -> Result<Terminal, String> {
+    let pair = native_pty_system()
+        .openpty(pty_size(cols, rows))
+        .map_err(|e| format!("openpty failed: {e}"))?;
+    let mut child = pair
+        .slave
+        .spawn_command(cmd)
+        .map_err(|e| format!("could not start the terminal client: {e}"))?;
+    // Close our copy of the slave end so the reader sees EOF when it exits.
+    drop(pair.slave);
+
+    let mut killer = child.clone_killer();
+    let pid = child.process_id();
+    let reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|e| format!("pty reader: {e}"))?;
+    let writer = pair
+        .master
+        .take_writer()
+        .map_err(|e| format!("pty writer: {e}"))?;
+    let master = pair.master;
+    Ok(Terminal {
+        reader,
+        writer,
+        resize: Box::new(move |cols, rows| {
+            master
+                .resize(pty_size(cols, rows))
+                .map_err(|e| e.to_string())
+        }),
+        end: Box::new(move || {
+            let _ = killer.kill();
+        }),
+        wait: Box::new(move || {
+            let _ = child.wait();
+        }),
+        pid,
+    })
 }
 
 #[tauri::command]
@@ -211,9 +248,7 @@ pub fn pty_write(state: State<'_, PtyState>, data: String) -> Result<(), String>
 pub fn pty_resize(state: State<'_, PtyState>, cols: u16, rows: u16) -> Result<(), String> {
     let slot = state.pty.lock().unwrap();
     let pty = slot.as_ref().ok_or("pty not started")?;
-    pty.master
-        .resize(pty_size(cols, rows))
-        .map_err(|e| e.to_string())
+    (pty.resize)(cols, rows)
 }
 
 /// Quit the app (from the "connection ended" panel).

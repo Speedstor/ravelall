@@ -7,9 +7,6 @@
 //! this computer and a machine reached over SSH. `hooks/install.mjs` does
 //! the same from a terminal.
 
-use std::io::Write;
-use std::process::Stdio;
-
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tauri::State;
@@ -42,21 +39,7 @@ pub struct HooksStatus {
 
 /// Run a shell command on the target, with `input` on its stdin.
 fn run(target: &Target, script: &str, input: &str) -> Result<String, String> {
-    let mut child = target
-        .shell_command(script)?
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(input.as_bytes());
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    target.shell_output(script, input)
 }
 
 /// The command of a hook entry, when it runs our script (under its current

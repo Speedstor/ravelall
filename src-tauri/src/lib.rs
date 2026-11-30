@@ -1,4 +1,5 @@
 mod control;
+mod direct;
 mod hooks;
 mod pty;
 mod target;
@@ -24,6 +25,13 @@ pub fn run() {
             control::tmux_watch_bird,
             control::tmux_ask_window
         ])
+        .setup(|app| {
+            use tauri::Manager;
+            if let Ok(dir) = app.path().app_config_dir() {
+                direct::set_store(dir);
+            }
+            Ok(())
+        })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {

@@ -114,6 +114,21 @@ Known gaps:
 - Bird colours are remembered per pane id, and pane ids repeat between machines.
 - Two app windows on the same host share one connection.
 
+### SSH from inside the app (built 2026-11-29, for the iPad)
+
+Not yet confirmed by the user. iPadOS cannot start programs, so the system `ssh` is not available there. A third kind of target, `direct`, logs in with an SSH library inside the app (`russh`, in `src-tauri/src/direct.rs`). The Mac keeps the system `ssh` as well.
+
+- One connection carries the terminal, the control client and one-off commands, each on a channel of its own. It is made when the terminal starts and dropped when the terminal ends.
+- The rest of the backend no longer starts processes itself. It asks the target for a terminal, a pipe or a command's output (`src-tauri/src/target.rs`), and the target uses a process or a channel.
+- The commands sent to the other machine are the same as with the system `ssh`, so the process-id marker, the liveness check and the hooks prompt work unchanged.
+- Host keys: a host seen for the first time is recorded in `known-hosts.json` in the app's config folder and accepted without a question; a host whose key has changed is refused. Asking on first sight belongs to the login screen, which is not built.
+- Login: only a private key file named by `RAVELALL_SSH_KEY`, without a passphrase. Keys kept by the app, passwords, `~/.ssh/config`, agents and jump hosts are not there.
+- No way to pick it in the window yet. `RAVELALL_DIRECT=user@host[:port]` picks it at launch and wins over a remembered choice.
+- Phone and tablet builds accept only this kind of target. The iPad simulator runs on the Mac and could otherwise start the Mac's own tmux.
+- A debug build for a phone or tablet takes its `RAVELALL_…` settings from `src-tauri/dev-settings.env` (not in git) at compile time, because such an app has no environment to read.
+- Runs on the iPad simulator (2026-11-29): `npm run tauri ios dev "iPad Pro 11-inch (M5)"`; the Xcode project is in `src-tauri/gen/apple`.
+- Checked on the Mac against a private sshd on a throwaway tmux server: terminal, typing, tab bar, a waiting bird, removal of a dead agent, detaching (status line comes back, the panel offers Reconnect).
+
 `scripts/tmux-probe.mjs` checks that a tmux does everything the app asks of it, on its own throwaway server: `node scripts/tmux-probe.mjs`, `--ssh <host>` for another machine, `--bin psmux` for a stand-in. On tmux 3.8 all 29 checks pass (2026-11-29).
 
 ## Running off the Mac (prepared 2026-11-29, not compiled or run on Windows)
