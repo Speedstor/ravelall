@@ -147,7 +147,7 @@ fn start(
     let target = target.unwrap_or_else(Target::from_env);
     let session = session
         .filter(|s| !s.is_empty())
-        .or_else(|| crate::target::setting("RAVELALL_SESSION"));
+        .or_else(|| target.tmux_setting("RAVELALL_SESSION"));
     if let Some(name) = &session {
         if !valid_session(name) {
             return Err(format!(

@@ -189,7 +189,9 @@ export async function togglePicker(
   document.body.append(el);
   const at = anchor.getBoundingClientRect();
   el.style.left = `${Math.max(4, at.left)}px`;
-  el.style.bottom = `${window.innerHeight - at.top + 4}px`;
+  // Measured from the foot of the page, which on a touch screen rises with
+  // the on-screen keyboard and takes the picker along.
+  el.style.bottom = `${document.body.getBoundingClientRect().bottom - at.top + 4}px`;
   document.addEventListener("mousedown", outside, true);
   open = { el, close };
 }

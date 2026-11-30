@@ -57,10 +57,14 @@ body {
 
 #tabbar .session {
   all: unset;
+  flex: 0 0 auto;
   align-self: center;
+  max-width: 36ch;
   padding: 0 6px 0 2px;
   color: #6c6c78;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
@@ -84,15 +88,23 @@ body {
   margin-left: 0;
 }
 
+/* More tabs than fit: the row scrolls sideways, without a scrollbar. */
 #tabbar .tabs {
   display: flex;
   gap: 2px;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+#tabbar .tabs::-webkit-scrollbar {
+  display: none;
 }
 
 #tabbar .tab {
   all: unset;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -518,4 +530,149 @@ body.remote .cat .ask {
   margin: 2px;
   border: 1px solid #4a4a56;
   text-align: center;
+}
+
+/* The key row is for an on-screen keyboard. */
+#keys {
+  display: none;
+}
+
+/* A phone or tablet (the class is set by main.ts). The page is pinned to
+   what the on-screen keyboard leaves visible (--app-height, from touch.ts),
+   keeps clear of the screen's rounded corners and bars, and its controls are
+   sized for a finger. */
+body.touch {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: var(--app-height, 100%);
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  --tabbar-height: 36px;
+  --keys-height: 0px;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The keyboard covers the bottom edge of the screen. */
+body.touch.keyboard {
+  padding-bottom: 0;
+  --keys-height: 44px;
+}
+
+/* A drag here scrolls the pane (touch.ts), not the page. */
+body.touch #terminal,
+body.touch .cat,
+body.touch #keys button {
+  touch-action: none;
+}
+
+body.touch #tabbar {
+  font-size: 13px;
+  padding: 0 6px;
+}
+
+body.touch #tabbar .session {
+  max-width: 16ch;
+  padding: 0 10px 0 4px;
+}
+
+/* The device's own status bar shows the time. */
+body.touch #tabbar .clock {
+  display: none;
+}
+
+body.touch #tabbar .tab {
+  padding: 0 12px;
+}
+
+body.touch #tabbar .tab.add {
+  padding: 0 14px;
+}
+
+body.touch.keyboard #keys {
+  flex: 0 0 var(--keys-height);
+  box-sizing: border-box;
+  display: flex;
+  gap: 4px;
+  padding: 4px 6px;
+  border-top: 1px solid #2a2a31;
+  overflow-x: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#keys button {
+  all: unset;
+  flex: 1 0 auto;
+  min-width: 40px;
+  padding: 0 6px;
+  border: 1px solid #4a4a56;
+  border-radius: 6px;
+  text-align: center;
+  font: 14px/34px ui-monospace, "SF Mono", Menlo, monospace;
+  color: #c8c8d0;
+}
+
+#keys button:active {
+  background: #34343d;
+}
+
+/* Ctrl or Alt waiting for the key it applies to. */
+#keys button.armed {
+  color: #16161a;
+  background: #c8c8d0;
+  border-color: #c8c8d0;
+}
+
+/* Panels sit inside the page, so they rise with it above the keyboard. */
+body.touch .picker,
+body.touch .ended {
+  position: absolute;
+  font-size: 14px;
+}
+
+body.touch .ended {
+  bottom: calc(
+    var(--perch-height) + var(--tabbar-height) + var(--keys-height) + 12px +
+      env(safe-area-inset-bottom)
+  );
+  line-height: 24px;
+}
+
+body.touch.keyboard .ended {
+  bottom: calc(var(--perch-height) + var(--tabbar-height) + var(--keys-height) + 12px);
+}
+
+body.touch .ended button {
+  padding: 4px 14px;
+}
+
+body.touch .ended input {
+  padding: 4px 10px;
+  /* Smaller text makes the webview zoom in on a focused field. */
+  font-size: 16px;
+}
+
+body.touch .picker {
+  line-height: 36px;
+}
+
+body.touch .picker button {
+  padding: 0 12px;
+}
+
+body.touch .picker input {
+  margin: 4px;
+  padding: 0 10px;
+  font-size: 16px;
+}
+
+body.touch .bird-menu button {
+  padding: 0 14px;
+  font-size: 14px;
+  line-height: 36px;
 }

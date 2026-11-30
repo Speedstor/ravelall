@@ -2,7 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- No zooming: a pinch or a double tap is not for the page. viewport-fit
+         lets the page reach the screen edges; it pads for them itself. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <title>ravelall</title>
     <script type="module" src="/src/main.ts"></script>
   </head>
@@ -20,6 +25,8 @@
       </svg>
     </div>
     <div id="tabbar"></div>
+    <!-- Esc, Ctrl, arrows and so on, above an on-screen keyboard. -->
+    <div id="keys"></div>
     <div id="overlay"></div>
   </body>
 </html>

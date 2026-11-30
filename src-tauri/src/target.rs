@@ -149,12 +149,11 @@ pub fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Arguments that come before the tmux subcommand.
-/// RAVELALL_TMUX_SOCKET picks a separate tmux server (`tmux -L <name>`), on
-/// whichever machine tmux runs.
-fn server_args() -> Vec<String> {
+/// Arguments that come before the tmux subcommand. `socket` picks a
+/// separate tmux server (`tmux -L <name>`).
+fn server_args(socket: Option<String>) -> Vec<String> {
     let mut args = vec!["-u".to_string()];
-    if let Some(socket) = setting("RAVELALL_TMUX_SOCKET") {
+    if let Some(socket) = socket {
         args.push("-L".into());
         args.push(socket);
     }
@@ -203,8 +202,7 @@ fn valid_user(user: &str) -> bool {
 
 /// The line that runs `tmux <args>` on another machine. The login shell
 /// there reads it, so each piece is quoted.
-fn remote_tmux_line(args: &[&str]) -> String {
-    let server = server_args();
+fn remote_tmux_line(server: &[String], args: &[&str]) -> String {
     let mut line = format!("sh -c {} tmux", quote(&format!("{REMOTE_PATH} exec tmux \"$@\"")));
     for arg in server.iter().map(String::as_str).chain(args.iter().copied()) {
         line.push(' ');
@@ -219,9 +217,9 @@ fn remote_shell_line(script: &str) -> String {
 }
 
 /// The line that runs the terminal's tmux client on another machine.
-fn remote_terminal_line(session: Option<&str>) -> String {
+fn remote_terminal_line(server: &[String], session: Option<&str>) -> String {
     let tmux = std::iter::once("tmux".to_string())
-        .chain(server_args().iter().map(|a| quote(a)))
+        .chain(server.iter().map(|a| quote(a)))
         .collect::<Vec<_>>()
         .join(" ");
     let attach = match session {
@@ -360,6 +358,23 @@ impl Target {
         }
     }
 
+    /// A setting that says which tmux to show: RAVELALL_TMUX_SOCKET or
+    /// RAVELALL_SESSION. From the environment it applies on whichever
+    /// machine tmux runs. The test settings compiled into a phone or tablet
+    /// build describe the test machine only (the one RAVELALL_DIRECT names
+    /// there); a machine the user picks shows its own tmux.
+    pub fn tmux_setting(&self, name: &str) -> Option<String> {
+        if let Ok(value) = std::env::var(name) {
+            return Some(value);
+        }
+        let test = setting("RAVELALL_DIRECT").and_then(|text| direct_from(&text));
+        (test.as_ref() == Some(self)).then(|| setting(name)).flatten()
+    }
+
+    fn server(&self) -> Vec<String> {
+        server_args(self.tmux_setting("RAVELALL_TMUX_SOCKET"))
+    }
+
     /// Where the app's own SSH logs in.
     fn address(&self) -> Option<Address> {
         match self {
@@ -408,7 +423,7 @@ impl Target {
         match self {
             Target::Local => {
                 let mut cmd = Command::new(tmux_bin()?);
-                cmd.args(server_args());
+                cmd.args(self.server());
                 cmd.args(args);
                 // If the app itself was started from inside tmux, these would
                 // make a client refuse to start.
@@ -420,7 +435,7 @@ impl Target {
                 self.check()?;
                 let mut cmd = Command::new(ssh_bin()?);
                 cmd.args(ssh_args(host, Role::Through));
-                cmd.arg(remote_tmux_line(args));
+                cmd.arg(remote_tmux_line(&self.server(), args));
                 Ok(cmd)
             }
             Target::Direct { .. } => Err("the app's own SSH starts no process".into()),
@@ -454,7 +469,7 @@ impl Target {
             return None;
         }
         if let Some(address) = self.address() {
-            let out = crate::direct::run(&address, &remote_tmux_line(args), "").ok()?;
+            let out = crate::direct::run(&address, &remote_tmux_line(&self.server(), args), "").ok()?;
             return out.success.then_some(out.stdout);
         }
         let out = self
@@ -501,7 +516,7 @@ impl Target {
     /// open, for the control client.
     pub fn tmux_pipe(&self, args: &[&str]) -> Result<Pipe, String> {
         if let Some(address) = self.address() {
-            return crate::direct::pipe(&address, &remote_tmux_line(args));
+            return crate::direct::pipe(&address, &remote_tmux_line(&self.server(), args));
         }
         let mut child = self
             .tmux_command(args)?
@@ -542,7 +557,7 @@ impl Target {
         match self.address() {
             Some(address) => crate::direct::terminal(
                 &address,
-                &remote_terminal_line(session),
+                &remote_terminal_line(&self.server(), session),
                 cols,
                 rows,
                 login,
@@ -557,7 +572,7 @@ impl Target {
 
     /// The process for `terminal`, to run in a pseudo-terminal.
     fn terminal_command(&self, session: Option<&str>) -> Result<CommandBuilder, String> {
-        let server = server_args();
+        let server = self.server();
         match self {
             Target::Local => {
                 let tmux = tmux_bin()?;
@@ -593,7 +608,7 @@ impl Target {
             Target::Ssh { host } => {
                 let mut cmd = CommandBuilder::new(ssh_bin()?);
                 cmd.args(ssh_args(host, Role::Terminal));
-                cmd.arg(remote_terminal_line(session));
+                cmd.arg(remote_terminal_line(&server, session));
                 cmd.env("TERM", "xterm-256color");
                 if let Some(home) = home_dir() {
                     cmd.cwd(home);

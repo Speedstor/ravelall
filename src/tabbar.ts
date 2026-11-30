@@ -57,9 +57,17 @@ export function initTabBar(
   }
   showTime();
 
+  // The window shown, to bring its tab into view when it changes.
+  let shown = "";
+
   function render(state: TmuxState) {
     host = state.host;
-    session.textContent = [state.host, state.session_name].filter(Boolean).join(" · ") || "tmux";
+    const full = [state.host, state.session_name].filter(Boolean).join(" · ") || "tmux";
+    // A touch screen's bar is short of room: there the session's name alone
+    // stands for the connection, and the picker says which machine it is.
+    const touch = document.body.classList.contains("touch");
+    session.textContent = touch ? state.session_name || state.host || "tmux" : full;
+    session.setAttribute("aria-label", full);
     document.body.classList.toggle("remote", Boolean(state.host));
     const agents = state.panes.filter((p) => p.agent);
     const waiting = agents.filter((p) => p.agent === "waiting").length;
@@ -93,6 +101,12 @@ export function initTabBar(
         return tab;
       }),
     );
+    // More tabs than fit are reached by scrolling the row.
+    const active = state.windows.find((w) => w.active)?.id ?? "";
+    if (active !== shown) {
+      shown = active;
+      tabs.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }
 
   return {

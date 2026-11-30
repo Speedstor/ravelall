@@ -17,7 +17,7 @@ Written 2026-11-29. The user chose a native iPad app over serving the Mac app's 
    - A killed `tauri ios dev` can leave its Vite server behind on port 1420; the next run then fails with "failed to connect to the Tauri CLI". Kill that Vite process.
    - Still open from this step: iOS icons, leaving `portable-pty` and the process code out of the iOS build, and a first screen when no host is chosen (today it shows an error).
 3. **Login screen.** Built 2026-11-29, uncommitted; described in `DESIGN.md` ("SSH from inside the app"). A question before trusting a host's key, the app's own key (Keychain on the iPad), password login, an offer to add the key to the host, a picker of machines for the iPad, and a first screen when none is chosen. Left out: importing keys, passphrases, storing passwords, forgetting a machine.
-4. **Touch and keyboard.** An extra key row (Esc, Ctrl, Tab, arrows), layout that moves with the on-screen keyboard, touch versions of the `mousedown` and `dblclick` handlers, scrolling and selection in xterm.js, rotation, Split View, safe areas.
+4. **Touch and keyboard.** Built 2026-11-29, uncommitted; described in `DESIGN.md` ("Touch screens"). Key row, page that follows the on-screen keyboard, finger scrolling through the mouse wheel, touch sizes, safe areas. Checked by driving the page in headless Chrome with a stand-in backend (key sequences, Ctrl and Alt, wheel reports, the layout with a pretend keyboard) and by a simulator screenshot of the resting layout. Not tried with a finger or a real on-screen keyboard. Left out: selecting text by touch, pinch for text size.
 5. **Background and return.** Reconnect without asking when the app comes back; fix the status line staying off after a dropped connection.
 6. **On a real iPad.** A free Apple ID installs for 7 days at a time; the paid developer account ($99 a year) is needed for longer installs and TestFlight. The user is willing to pay and has not enrolled yet (2026-11-29).
 
@@ -25,7 +25,7 @@ Dropped on the iPad: "This computer" as a target, the session started from the c
 
 ## Not tested
 
-- The login flow by hand, with taps: on the simulator only its first panel was seen (the changed-key warning, with the right fingerprint).
+- Anything by finger: the key row above a real on-screen keyboard, scrolling, the cat, the bird menu, rotation, Split View, a hardware keyboard. The user tapped through the host-key question on the simulator (2026-11-29); the rest of the login flow by hand is open.
 - A password login to a real OpenSSH server (the test server takes none; the test in `cargo test` uses a stand-in).
 - "This computer" and the system-ssh target in a Mac window after the refactor (they compile, and the unit tests pass).
 - The hooks prompt and its install through the app's own SSH.

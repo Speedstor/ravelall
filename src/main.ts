@@ -20,9 +20,11 @@ import {
   type Connection,
   type Target,
 } from "./connect";
+import { initKeys } from "./keys";
 import { initOverlay } from "./overlay";
 import type { TmuxState } from "./state";
 import { initTabBar } from "./tabbar";
+import { followKeyboard, scrollByTouch } from "./touch";
 
 const host = document.getElementById("terminal")!;
 
@@ -109,7 +111,18 @@ function fatal(message: unknown) {
 let lastScreenWidth = 0;
 
 async function start() {
-  const refocus = () => term.focus();
+  const onMobile = await mobile;
+  if (onMobile) {
+    document.body.classList.add("touch");
+    followKeyboard();
+    scrollByTouch(host, term);
+  }
+  // After a click on the bar or a bird the keys go to the terminal again. On
+  // a touch screen focusing the terminal brings the keyboard up, so there
+  // only a tap on the terminal itself does that.
+  const refocus = () => {
+    if (!onMobile) term.focus();
+  };
   const tabBar = initTabBar(document.getElementById("tabbar")!, refocus, (connection) => {
     saveConnection(connection);
     void connect(connection);
@@ -122,6 +135,8 @@ async function start() {
     term,
     refocus,
   );
+  // Birds perch above their tabs: when the row of tabs scrolls, they follow.
+  document.querySelector("#tabbar .tabs")?.addEventListener("scroll", () => overlay.layout());
   // Listen for window lists before tmux starts, so the first one is not missed.
   await listen<TmuxState>("tmux-state", (event) => {
     // Tabs first: the overlay places perched birds from the tabs' positions.
@@ -159,8 +174,6 @@ async function start() {
     target: Target;
     by_password: boolean;
   }
-  const onMobile = await mobile;
-
   async function connect(connection: Connection | null, answers: Answers = {}) {
     current = connection;
     const mine = ++attempt;
@@ -277,10 +290,16 @@ async function start() {
 
   await connect(savedConnection());
 
-  term.onData((data) => void invoke("pty_write", { data }));
+  // While no terminal client runs (a login question is up, say) there is
+  // nowhere for keys and sizes to go; that is not an error.
+  const quiet = () => {};
+  const send = (data: string) => void invoke("pty_write", { data }).catch(quiet);
+  const keys = initKeys(document.getElementById("keys")!, term, send);
+  // An armed Ctrl or Alt from the key row applies to the next key typed.
+  term.onData((data) => send(keys.apply(data)));
   // Mouse reports and other non-UTF-8 input arrive as a binary string.
-  term.onBinary((data) => void invoke("pty_write", { data }));
-  term.onResize(({ cols, rows }) => void invoke("pty_resize", { cols, rows }));
+  term.onBinary(send);
+  term.onResize(({ cols, rows }) => void invoke("pty_resize", { cols, rows }).catch(quiet));
 
   // Refit whenever the terminal area changes size (window resize or text
   // size), then move the birds to match.

@@ -128,10 +128,24 @@ Not yet confirmed by the user. iPadOS cannot start programs, so the system `ssh`
 - Picking: on a phone or tablet the picker lists the machines logged in to before and takes `user@host` or `user@host:port`. With no machine chosen the app says so and opens the picker. On the Mac what is typed still goes to the system `ssh`; `RAVELALL_DIRECT=user@host[:port]` picks the app's own SSH at launch and wins over a remembered choice. `RAVELALL_SSH_KEY` names a key file to try first (for tests).
 - Not there: `~/.ssh/config`, agents, jump hosts, keys with a passphrase, forgetting a machine from the list.
 - Phone and tablet builds accept only this kind of target. The iPad simulator runs on the Mac and could otherwise start the Mac's own tmux.
-- A debug build for a phone or tablet takes its `RAVELALL_…` settings from `src-tauri/dev-settings.env` (not in git) at compile time, because such an app has no environment to read.
+- A debug build for a phone or tablet takes its `RAVELALL_…` settings from `src-tauri/dev-settings.env` (not in git) at compile time, because such an app has no environment to read. The socket and session named there apply only to the machine `RAVELALL_DIRECT` names there; a machine picked in the app shows its own tmux (changed 2026-11-29: before, every machine showed the test server's `demo` session).
 - Runs on the iPad simulator (2026-11-29): `npm run tauri ios dev "iPad Pro 11-inch (M5)"`; the Xcode project is in `src-tauri/gen/apple`.
 - Checked on the Mac against a private sshd on a throwaway tmux server: terminal, typing, tab bar, a waiting bird, removal of a dead agent, detaching (status line comes back, the panel offers Reconnect).
 - The login questions are covered by a test against an SSH server inside the test (`cargo test`), and the panels by driving the page with a stand-in backend. Not yet done by hand: the whole flow with taps on the simulator, and a password login to a real OpenSSH.
+
+### Touch screens (built 2026-11-29, for the iPad)
+
+Not yet confirmed by the user. I cannot tap in the simulator; the user has it running against their real session, and a screenshot on 2026-11-29 showed the page and the key row sitting above the on-screen keyboard. On a phone or tablet the page gets the class `touch` (`src/touch.ts`, `src/keys.ts`).
+
+- Key row: Esc, Tab, Shift+Tab, Ctrl, Alt, the four arrows, paste and hide, in a row below the tab bar. It shows only while the on-screen keyboard is up. Ctrl and Alt are pressed first and apply to the next single key, from the row or the keyboard (Ctrl then `b` is tmux's prefix). Arrows repeat while held.
+- The page follows the keyboard: it is pinned to the part of the screen the keyboard leaves visible, so the foot of the terminal, the perch strip, the tab bar and the key row sit just above it and tmux is resized to fit. Panels and the picker rise with it.
+- Scrolling: one finger dragged up or down over the terminal turns the mouse wheel for the program there, one notch per three rows. tmux needs `mouse on` for that, and then scrolls the pane under the finger. A tap arrives as a click, so it selects a pane and brings the keyboard up.
+- A tap on a tab, a bird or the bar does not bring the keyboard up; only a tap on the terminal does.
+- The bar on a touch screen (asked for by the user 2026-11-29, when four tabs no longer fitted): the connection shows as the session's name alone, the machine is named in the picker, and the clock is left out because the device's status bar has one.
+- The row of tabs scrolls sideways when there are more than fit, on the Mac as well (it used to cut them off). The tab of the window shown is brought into view when it changes, and birds of a tab that is out of view wait at the end of the row it went out by.
+- Sizes: the tab bar is 36 px high with 13 px text; panels, the picker and the bird menu have larger text and buttons. The page keeps clear of the screen's rounded corners and bars, and cannot be zoomed.
+- Not there: selecting text with a finger, changing the text size with a pinch, a key row for a hardware keyboard (it has the keys). Renaming a bird by double tap is not relied on; the bird's menu has Rename.
+- Known gap: the keyboard is taken to be up when the visible height drops by more than 120 px at the same width, so shrinking the app's window that much in Stage Manager shows the key row too.
 
 `scripts/tmux-probe.mjs` checks that a tmux does everything the app asks of it, on its own throwaway server: `node scripts/tmux-probe.mjs`, `--ssh <host>` for another machine, `--bin psmux` for a stand-in. On tmux 3.8 all 29 checks pass (2026-11-29).
 

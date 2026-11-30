@@ -402,11 +402,16 @@ export function initOverlay(
       }
     }
 
+    // The row of tabs scrolls when there are more than fit. Birds of a tab
+    // that is out of view wait at the end of the row it went out by.
+    const row = document.querySelector("#tabbar .tabs")?.getBoundingClientRect();
     for (const [windowId, group] of perched) {
       group.sort((a, b) => a.pane.index - b.pane.index);
       const tab = tabRect(windowId);
       const width = group.length * PERCH_SLOT;
-      const start = tab ? tab.left + (tab.width - width) / 2 : EDGE;
+      let centre = tab ? tab.left + tab.width / 2 : EDGE + width / 2;
+      if (tab && row) centre = Math.max(row.left, Math.min(row.right, centre));
+      const start = Math.max(EDGE, centre - width / 2);
       group.forEach((bird, i) => {
         const x = start + i * PERCH_SLOT + (PERCH_SLOT - BIRD_WIDTH) / 2;
         const max = window.innerWidth - BIRD_WIDTH - EDGE;
