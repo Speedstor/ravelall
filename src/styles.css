@@ -26,6 +26,12 @@ body {
   padding: 4px 4px 0;
 }
 
+/* What the terminal shows is from before the connection went; the app is
+   getting it back. */
+body.stale #terminal {
+  opacity: 0.5;
+}
+
 #perch {
   flex: 0 0 var(--perch-height);
   position: relative;

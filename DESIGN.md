@@ -110,7 +110,6 @@ Not yet confirmed by the user; built in one pass with the choices below.
 
 Known gaps:
 
-- If the connection drops, tmux's status line stays off on the other machine until the app reconnects and quits cleanly, or `tmux set -u status` is run there.
 - Bird colours are remembered per pane id, and pane ids repeat between machines.
 - Two app windows on the same host share one connection.
 
@@ -124,7 +123,7 @@ Not yet confirmed by the user. iPadOS cannot start programs, so the system `ssh`
 - Host keys (changed 2026-11-29 with the login screen): a new host is not trusted unasked. A panel shows the key's fingerprint, and the key is recorded in `known-hosts.json` in the app's config folder only after "Trust this key". A host whose key differs from the recorded one gets a stronger warning and "Trust the new key".
 - The app's key: each copy of the app makes one ed25519 key the first time it logs in. It is kept in the Keychain on an iPad or iPhone, and as a file only the user can read (`ssh-key` in the app's config folder) elsewhere. The private half never leaves the device; there is no import of other keys.
 - Login order: the app's key; if the host refuses it, a panel asks for a password where the host takes one (as `password`, or as its keyboard-interactive question) and shows the app's public key with a Copy button. Passwords are not stored.
-- After a password login the app offers to add its public key to `~/.ssh/authorized_keys` on that machine (Add key, Not now, Don't ask again). It writes only after a yes and does not add a key that is already there.
+- The app does not put its key on a machine itself (decided by the user 2026-11-29; an "Add key" offer after a password login was built and taken out the same day). The user copies the public key from the login panel and adds it to `~/.ssh/authorized_keys` there.
 - Picking: on a phone or tablet the picker lists the machines logged in to before and takes `user@host` or `user@host:port`. With no machine chosen the app says so and opens the picker. On the Mac what is typed still goes to the system `ssh`; `RAVELALL_DIRECT=user@host[:port]` picks the app's own SSH at launch and wins over a remembered choice. `RAVELALL_SSH_KEY` names a key file to try first (for tests).
 - Not there: `~/.ssh/config`, agents, jump hosts, keys with a passphrase, forgetting a machine from the list.
 - Phone and tablet builds accept only this kind of target. The iPad simulator runs on the Mac and could otherwise start the Mac's own tmux.
@@ -135,7 +134,7 @@ Not yet confirmed by the user. iPadOS cannot start programs, so the system `ssh`
 
 ### Touch screens (built 2026-11-29, for the iPad)
 
-Not yet confirmed by the user. I cannot tap in the simulator; the user has it running against their real session, and a screenshot on 2026-11-29 showed the page and the key row sitting above the on-screen keyboard. On a phone or tablet the page gets the class `touch` (`src/touch.ts`, `src/keys.ts`).
+Tried by the user on the iPad simulator against their real session on 2026-11-29 and found good (I cannot tap in the simulator myself). On a phone or tablet the page gets the class `touch` (`src/touch.ts`, `src/keys.ts`).
 
 - Key row: Esc, Tab, Shift+Tab, Ctrl, Alt, the four arrows, paste and hide, in a row below the tab bar. It shows only while the on-screen keyboard is up. Ctrl and Alt are pressed first and apply to the next single key, from the row or the keyboard (Ctrl then `b` is tmux's prefix). Arrows repeat while held.
 - The page follows the keyboard: it is pinned to the part of the screen the keyboard leaves visible, so the foot of the terminal, the perch strip, the tab bar and the key row sit just above it and tmux is resized to fit. Panels and the picker rise with it.
@@ -146,6 +145,18 @@ Not yet confirmed by the user. I cannot tap in the simulator; the user has it ru
 - Sizes: the tab bar is 36 px high with 13 px text; panels, the picker and the bird menu have larger text and buttons. The page keeps clear of the screen's rounded corners and bars, and cannot be zoomed.
 - Not there: selecting text with a finger, changing the text size with a pinch, a key row for a hardware keyboard (it has the keys). Renaming a bird by double tap is not relied on; the bird's menu has Rename.
 - Known gap: the keyboard is taken to be up when the visible height drops by more than 120 px at the same width, so shrinking the app's window that much in Stage Manager shows the key row too.
+
+### Leaving and coming back (built 2026-11-29, for the iPad)
+
+Decided by the user: the app lets go of tmux when it leaves the screen, and no push server, so birds are silent while the app is in the background.
+
+- A phone or tablet freezes an app soon after it leaves the screen, and its connection dies unseen. When the page is hidden there, the app stops the control client, detaches the terminal client and closes the connection (`pty_stop`). When it is shown again it connects to the same machine and session.
+- A connection that is lost while the app is in use is got back the same way, on the Mac too: three more attempts after 1, 2 and 4 seconds, then the "connection ended" panel. A client the user detached, or whose session closed, is not got back: the panel shows as before. A connection that ends before tmux has reported its windows is not retried either, because the login did not work.
+- While the app gets a connection back the bar says "reconnecting to …" and the last screen stays, dimmed, until the new one arrives.
+- A machine that takes the app's key is rejoined without a question. One that needs a password asks for it each time; passwords are not stored.
+- tmux's status line with several copies of the app, or a copy that vanishes (`status` in `src-tauri/src/control.rs`): the session keeps a list of the app clients that want the line off, in the option `@ravelall_hiders`, and a `client-detached` hook (index 4242) that tmux runs itself. The hook takes a client off the list when it detaches or is lost; when the list is empty the line comes back and the hook and the list are removed. This replaces the earlier known gap (line stays off after a dropped connection) and stops one copy of the app from bringing the line back under another. A copy of the app built before this change does not keep the list, so the line comes back under it when a newer copy leaves.
+- Checked on the iPad simulator against the test server (2026-11-29): to the background and back (detached, line restored, reattached in about 2 seconds), the server side of the connection killed (new login within half a second), a deliberate detach (panel, no retry), and the app killed while attached to a session the Mac app also showed (tmux restored the line by itself).
+- Not checked: how soon a real iPad freezes the app and whether the stop always finishes first; the Mac after a lost system-ssh connection; tmux older than 3.8 (the hook relies on `#{hook_client}` and on formats inside `s|…|…|`).
 
 `scripts/tmux-probe.mjs` checks that a tmux does everything the app asks of it, on its own throwaway server: `node scripts/tmux-probe.mjs`, `--ssh <host>` for another machine, `--bin psmux` for a stand-in. On tmux 3.8 all 29 checks pass (2026-11-29).
 

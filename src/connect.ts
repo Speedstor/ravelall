@@ -259,33 +259,6 @@ export async function offerHooks(host: string) {
   );
 }
 
-const keyDeclined = (host: string) => `key-declined:${host}`;
-
-/**
- * After a login with a password: offer to put the app's key on the machine,
- * so that the next login needs none. Nothing is written without a yes.
- */
-export function offerKey(host: string) {
-  if (localStorage.getItem(keyDeclined(host))) return;
-  showEnded(
-    `Logged in to ${host} with a password.\n` +
-      "Add this device's key to ~/.ssh/authorized_keys there, so that the next login needs none?",
-    [
-      [
-        "Add key",
-        () =>
-          void invoke("ssh_key_install").then(
-            () => showEnded(`Key added on ${host}.`, [["OK", () => {}]], true),
-            (e) => showEnded(`Could not add the key: ${e}`, [["OK", () => {}]], true),
-          ),
-      ],
-      ["Not now", () => {}],
-      ["Don't ask again", () => localStorage.setItem(keyDeclined(host), "1")],
-    ],
-    true,
-  );
-}
-
 // One panel shows at a time. A panel that can wait (an offer) queues behind
 // the one on screen; any other replaces it and empties the queue.
 let ended: HTMLElement | null = null;

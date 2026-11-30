@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
@@ -243,23 +244,14 @@ fn device_key() -> Result<PrivateKey, String> {
     Ok(key)
 }
 
-/// The public half of the app's key, as a line for `authorized_keys`.
-pub fn public_key() -> Result<String, String> {
-    device_key()?
-        .public_key()
-        .to_openssh()
-        .map_err(|e| e.to_string())
-}
-
 fn text(e: impl std::fmt::Display) -> Refusal {
     e.to_string().into()
 }
 
 /// Log in: with the app's own key, and when the host does not take it, with
-/// the password the user gave. The second value is true when it was the
-/// password that got in. RAVELALL_SSH_KEY names a private key file to try
-/// first (for tests).
-async fn connect(address: &Address, login: &Login) -> Result<(Handle<Client>, bool), Refusal> {
+/// the password the user gave. RAVELALL_SSH_KEY names a private key file to
+/// try first (for tests).
+async fn connect(address: &Address, login: &Login) -> Result<Handle<Client>, Refusal> {
     let mut keys = Vec::new();
     if let Some(path) = crate::target::setting("RAVELALL_SSH_KEY") {
         keys.push(load_secret_key(&path, None).map_err(|e| format!("{path}: {e}"))?);
@@ -298,7 +290,7 @@ async fn connect(address: &Address, login: &Login) -> Result<(Handle<Client>, bo
     for key in keys {
         let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
         match handle.authenticate_publickey(user, key).await.map_err(text)? {
-            AuthResult::Success => return Ok((handle, false)),
+            AuthResult::Success => return Ok(handle),
             AuthResult::Failure { remaining_methods, .. } => offered = remaining_methods.to_vec(),
         }
     }
@@ -313,7 +305,7 @@ async fn connect(address: &Address, login: &Login) -> Result<(Handle<Client>, bo
                 .await
                 .map_err(text)?;
             if result.success() {
-                return Ok((handle, true));
+                return Ok(handle);
             }
         }
         if asks {
@@ -323,7 +315,7 @@ async fn connect(address: &Address, login: &Login) -> Result<(Handle<Client>, bo
                 .map_err(text)?;
             for _ in 0..4 {
                 match reply {
-                    KeyboardInteractiveAuthResponse::Success => return Ok((handle, true)),
+                    KeyboardInteractiveAuthResponse::Success => return Ok(handle),
                     KeyboardInteractiveAuthResponse::Failure { .. } => break,
                     KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
                         let answers = prompts.iter().map(|_| password.clone()).collect();
@@ -383,8 +375,14 @@ enum Op {
 }
 
 /// Pass bytes between a channel and a pair of blocking ends until either
-/// side closes.
-async fn carry(mut channel: Channel<Msg>, mut ops: UnboundedReceiver<Op>, out: Sender<Vec<u8>>) {
+/// side closes. `finished` is set when the command on the other machine
+/// ended by itself, as opposed to the connection going away under it.
+async fn carry(
+    mut channel: Channel<Msg>,
+    mut ops: UnboundedReceiver<Op>,
+    out: Sender<Vec<u8>>,
+    finished: Arc<AtomicBool>,
+) {
     loop {
         tokio::select! {
             op = ops.recv() => match op {
@@ -404,6 +402,7 @@ async fn carry(mut channel: Channel<Msg>, mut ops: UnboundedReceiver<Op>, out: S
                         break;
                     }
                 }
+                Some(ChannelMsg::ExitStatus { .. }) => finished.store(true, Ordering::SeqCst),
                 Some(ChannelMsg::Close) | None => break,
                 _ => {}
             },
@@ -454,7 +453,7 @@ impl Write for ChannelWriter {
     }
 }
 
-type Ends = (ChannelReader, UnboundedSender<Op>);
+type Ends = (ChannelReader, UnboundedSender<Op>, Arc<AtomicBool>);
 
 /// Start `line` on the other machine and return blocking ends for it. With
 /// `size`, the command gets a terminal of that many columns and rows.
@@ -472,13 +471,14 @@ async fn open(handle: &Handle<Client>, line: &str, size: Option<(u16, u16)>) -> 
     channel.exec(true, line).await.map_err(|e| e.to_string())?;
     let (ops, ops_rx) = unbounded_channel();
     let (out, chunks) = mpsc::channel();
-    tokio::spawn(carry(channel, ops_rx, out));
+    let finished = Arc::new(AtomicBool::new(false));
+    tokio::spawn(carry(channel, ops_rx, out, finished.clone()));
     let reader = ChannelReader {
         chunks,
         chunk: Vec::new(),
         at: 0,
     };
-    Ok((reader, ops))
+    Ok((reader, ops, finished))
 }
 
 /// Log in to `address` and run `line` there in a terminal. Replaces any
@@ -495,9 +495,8 @@ pub fn terminal(
             let _ = old.handle.disconnect(Disconnect::ByApplication, "", "en").await;
         });
     }
-    let (handle, by_password) = RUNTIME.block_on(connect(address, login))?;
-    let handle = Arc::new(handle);
-    let (reader, ops) = RUNTIME.block_on(open(&handle, line, Some((cols, rows))))?;
+    let handle = Arc::new(RUNTIME.block_on(connect(address, login))?);
+    let (reader, ops, finished) = RUNTIME.block_on(open(&handle, line, Some((cols, rows))))?;
     *LINK.lock().unwrap() = Some(Link {
         address: address.clone(),
         handle: handle.clone(),
@@ -521,9 +520,8 @@ pub fn terminal(
                 let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
             });
         }),
-        wait: Box::new(|| {}),
+        wait: Box::new(move || !finished.load(Ordering::SeqCst)),
         pid: None,
-        by_password,
     })
 }
 
@@ -531,7 +529,7 @@ pub fn terminal(
 /// its input and output as a pipe.
 pub fn pipe(address: &Address, line: &str) -> Result<Pipe, String> {
     let handle = link(address).ok_or("not connected")?;
-    let (reader, ops) = RUNTIME.block_on(open(&handle, line, None))?;
+    let (reader, ops, _) = RUNTIME.block_on(open(&handle, line, None))?;
     let end = ops.clone();
     Ok(Pipe {
         reader: Box::new(reader),
@@ -666,9 +664,7 @@ mod tests {
                 password: password.map(String::from),
                 trust: trust.map(String::from),
             };
-            RUNTIME
-                .block_on(connect(&address, &login))
-                .map(|(_, by_password)| by_password)
+            RUNTIME.block_on(connect(&address, &login)).map(|_| ())
         };
 
         // A new host is not trusted unasked, nor on another key's fingerprint.
@@ -690,20 +686,19 @@ mod tests {
             panic!("the key must be refused first");
         };
         assert!(public_key.starts_with("ssh-ed25519 ") && public_key.ends_with(" ravelall"));
-        assert_eq!(public_key, super::public_key().unwrap());
 
         // The trust was recorded; a wrong password is said to be wrong.
         assert!(matches!(
             try_login(Some("wrong"), None),
             Err(Refusal::Login { wrong: true, .. })
         ));
-        assert_eq!(try_login(Some("right"), None).ok(), Some(true));
+        assert!(try_login(Some("right"), None).is_ok());
 
         // With the app's key on the host, no password is needed.
         // (The host compares the key itself, without the comment.)
         let bare = public_key.rsplit_once(' ').unwrap().0.to_string();
         *host.accepts.lock().unwrap() = Some(bare);
-        assert_eq!(try_login(None, None).ok(), Some(false));
+        assert!(try_login(None, None).is_ok());
 
         // The key file is the user's alone.
         #[cfg(unix)]

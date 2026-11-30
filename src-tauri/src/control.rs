@@ -92,9 +92,10 @@ enum Reply {
 struct Sender {
     stdin: Box<dyn Write + Send>,
     pending: VecDeque<Reply>,
-    /// Sessions whose tmux status line this app turned off. The app draws
-    /// its own bar; the setting is undone when the app quits.
-    status_hidden: Vec<String>,
+    /// The terminal client's name in tmux; it stands for this app there.
+    client: String,
+    /// The session whose tmux status line this app turned off.
+    status_hidden: Option<String>,
 }
 
 impl Sender {
@@ -104,12 +105,90 @@ impl Sender {
         }
     }
 
-    /// Turn off tmux's own status line for a session (`id` is `$<number>`).
+    /// Turn off tmux's own status line for the session shown (`id` is
+    /// `$<number>`), and give it back to a session shown before.
     fn hide_status(&mut self, id: &str) {
-        self.send(&format!("set-option -t '{id}' status off"), Reply::Ignore);
-        if !self.status_hidden.iter().any(|s| s == id) {
-            self.status_hidden.push(id.to_string());
+        if let Some(old) = self.status_hidden.take().filter(|old| old != id) {
+            for command in status::show(&old, &self.client) {
+                self.send(&command, Reply::Ignore);
+            }
         }
+        for command in status::hide(id, &self.client) {
+            self.send(&command, Reply::Ignore);
+        }
+        self.status_hidden = Some(id.to_string());
+    }
+}
+
+/// tmux's own status line. The app draws its own bar, so it turns tmux's
+/// off for the session it shows (`status off` on that session; removing the
+/// setting returns the session to the user's global one).
+///
+/// Several copies of the app can show one session (a Mac and an iPad, say),
+/// and a copy can vanish without a word when its connection drops. So the
+/// session keeps a list of the app clients that want the line off, in the
+/// option `@ravelall_hiders` (`<client name>` for each), and a hook in tmux
+/// itself takes a client off the list when it detaches or is lost. The line
+/// comes back, and the hook and the list go, when the list is empty.
+mod status {
+    /// The hook's place among the session's `client-detached` hooks, far
+    /// from any the user has.
+    const HOOK: &str = "client-detached[4242]";
+    const LIST: &str = "@ravelall_hiders";
+
+    /// The list without `who`: a client's name, or a format that gives one.
+    fn without(who: &str) -> String {
+        format!("#{{s|<{who}>||:{LIST}}}")
+    }
+
+    /// Commands that give the line back once the list is empty.
+    fn restore(id: &str) -> String {
+        format!(
+            "set-option -u -t '{id}' status ; set-option -u -t '{id}' {LIST} ; \
+             set-hook -u -t '{id}' '{HOOK}'"
+        )
+    }
+
+    /// Inside double quotes, for tmux's command parser.
+    fn quoted(text: &str) -> String {
+        format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+
+    /// Commands, one per line of a control client, that turn the line off
+    /// for session `id` on behalf of `client`.
+    pub fn hide(id: &str, client: &str) -> Vec<String> {
+        let when_detached = format!(
+            "set-option -t '{id}' -F {LIST} '{}' ; if-shell -F -t '{id}' '#{{{LIST}}}' '' {}",
+            without("#{hook_client}"),
+            quoted(&restore(id)),
+        );
+        vec![
+            format!("set-option -t '{id}' status off"),
+            // Taken out first, so that a client is listed once.
+            format!("set-option -t '{id}' -F {LIST} '{}<{client}>'", without(client)),
+            format!("set-hook -t '{id}' '{HOOK}' {}", quoted(&when_detached)),
+        ]
+    }
+
+    /// Commands, one per line of a control client, that take `client` off
+    /// the list of session `id` and give the line back if it was the last.
+    pub fn show(id: &str, client: &str) -> Vec<String> {
+        vec![
+            format!("set-option -t '{id}' -F {LIST} '{}'", without(client)),
+            format!("if-shell -F -t '{id}' '#{{{LIST}}}' '' {}", quoted(&restore(id))),
+        ]
+    }
+
+    /// The same as `show`, as the arguments of one tmux invocation.
+    pub fn show_args(id: &str, client: &str) -> Vec<String> {
+        let list = |text: &[&str]| text.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        let mut args = list(&["set-option", "-t", id, "-F", LIST]);
+        args.push(without(client));
+        args.extend(list(&[";", "if-shell", "-F", "-t", id]));
+        args.push(format!("#{{{LIST}}}"));
+        args.push(String::new());
+        args.push(restore(id));
+        args
     }
 }
 
@@ -266,7 +345,8 @@ fn spawn_control(
     let sender = Arc::new(Mutex::new(Sender {
         stdin: pipe.writer,
         pending: VecDeque::new(),
-        status_hidden: Vec::new(),
+        client: pty_client.clone(),
+        status_hidden: None,
     }));
     sender.lock().unwrap().hide_status(session_id);
 
@@ -775,13 +855,18 @@ fn stop_if(app: &AppHandle, only: Option<&Arc<Mutex<Sender>>>) {
         if wanted { slot.take() } else { None }
     };
     if let Some(mut control) = control {
-        // Give the sessions their tmux status line back: removing the
-        // session's own setting returns it to the user's global one. Over a
-        // connection that has dropped this cannot be done; `tmux set -u
-        // status` on that machine brings the line back.
-        let hidden = std::mem::take(&mut control.sender.lock().unwrap().status_hidden);
-        for id in hidden {
-            let _ = oneshot(&control.target, &["set-option", "-u", "-t", &id, "status"]);
+        // Give the session its tmux status line back, unless another copy
+        // of the app still shows it. Over a connection that has dropped
+        // this cannot be done from here; tmux then does it itself once it
+        // notices the terminal client is gone (see `status`).
+        let (hidden, client) = {
+            let mut sender = control.sender.lock().unwrap();
+            (sender.status_hidden.take(), sender.client.clone())
+        };
+        if let Some(id) = hidden {
+            let args = status::show_args(&id, &client);
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let _ = oneshot(&control.target, &args);
         }
         (control.end)();
     }

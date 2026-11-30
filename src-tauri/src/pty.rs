@@ -12,7 +12,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::direct::Login;
-use crate::target::{quote, valid_session, Refusal, Target, Terminal, PID_MARKER};
+use crate::target::{valid_session, Refusal, Target, Terminal, PID_MARKER};
 
 /// What is kept of the terminal while its output is being read.
 struct Pty {
@@ -42,6 +42,8 @@ impl PtyState {
 #[derive(Clone, Serialize)]
 struct PtyExit {
     host: String,
+    /// The connection was lost; the client did not end by itself.
+    lost: bool,
 }
 
 fn pty_size(cols: u16, rows: u16) -> PtySize {
@@ -90,9 +92,6 @@ impl PidScan {
 pub struct Started {
     /// Where tmux runs, as chosen here when the window left it open.
     target: Target,
-    /// The app's own SSH logged in with a password, so the window may offer
-    /// to put the app's key on the host.
-    by_password: bool,
 }
 
 /// Start the terminal client. `target` says where tmux runs (default: the
@@ -176,7 +175,6 @@ fn start(
         end,
         wait,
         pid,
-        by_password,
     } = target.terminal(session.as_deref(), cols, rows, &login)?;
     *state.target.lock().unwrap() = target.clone();
     let started = target.clone();
@@ -213,7 +211,7 @@ fn start(
                 }
             }
         }
-        wait();
+        let lost = wait();
         // The client ended. A replaced client says nothing. A local one
         // (detach, or the last session closed) quits the app; a remote one
         // leaves the window open so the user can reconnect.
@@ -223,17 +221,20 @@ fn start(
         if target.is_remote() {
             crate::control::stop(&app);
             target.hang_up();
-            let _ = app.emit("pty-exit", PtyExit { host: target.label() });
+            let _ = app.emit(
+                "pty-exit",
+                PtyExit {
+                    host: target.label(),
+                    lost,
+                },
+            );
         } else {
             app.exit(0);
         }
     });
 
     *slot = Some(Pty { writer, resize, end });
-    Ok(Started {
-        target: started,
-        by_password,
-    })
+    Ok(Started { target: started })
 }
 
 /// Run `cmd` in a pseudo-terminal on this computer.
@@ -270,11 +271,9 @@ pub fn process_terminal(cmd: CommandBuilder, cols: u16, rows: u16) -> Result<Ter
         end: Box::new(move || {
             let _ = killer.kill();
         }),
-        wait: Box::new(move || {
-            let _ = child.wait();
-        }),
+        // ssh ends with 255 when the connection failed or was lost.
+        wait: Box::new(move || child.wait().is_ok_and(|status| status.exit_code() == 255)),
         pid,
-        by_password: false,
     })
 }
 
@@ -295,6 +294,29 @@ pub fn pty_resize(state: State<'_, PtyState>, cols: u16, rows: u16) -> Result<()
     (pty.resize)(cols, rows)
 }
 
+/// Stop showing tmux, without a word to the window: the app is going to the
+/// background on a phone or tablet, where it will be frozen and its
+/// connection would die unseen. The control client goes first, so tmux gets
+/// its status line back; then the terminal client detaches and the
+/// connection closes. `pty_start` brings it all back.
+#[tauri::command]
+pub async fn pty_stop(app: AppHandle) -> Result<(), String> {
+    let (done, result) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let state = app.state::<PtyState>();
+        let mut slot = state.pty.lock().unwrap();
+        // The reader thread of the client that ends here must stay quiet.
+        state.generation.fetch_add(1, Ordering::SeqCst);
+        crate::control::stop(&app);
+        if let Some(mut old) = slot.take() {
+            (old.end)();
+        }
+        state.target().hang_up();
+        let _ = done.send(());
+    });
+    result.await.map_err(|_| "could not stop".to_string())
+}
+
 /// What kind of device the app runs on.
 #[derive(Serialize)]
 pub struct AppInfo {
@@ -305,32 +327,6 @@ pub struct AppInfo {
 #[tauri::command]
 pub fn app_info() -> AppInfo {
     AppInfo { mobile: cfg!(mobile) }
-}
-
-/// Put the app's public key into `~/.ssh/authorized_keys` on the machine
-/// shown, so that the next login needs no password. Called only after the
-/// user said yes in the window. A key that is there already is not added
-/// again.
-#[tauri::command]
-pub async fn ssh_key_install(app: AppHandle) -> Result<(), String> {
-    let (done, result) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
-        let target = app.state::<PtyState>().target();
-        let work = || {
-            let key = crate::direct::public_key()?;
-            let file = "\"$HOME/.ssh/authorized_keys\"";
-            let script = format!(
-                "mkdir -p \"$HOME/.ssh\" && chmod 700 \"$HOME/.ssh\" && touch {file} && \
-                 chmod 600 {file} && {{ grep -qxF {key} {file} || printf '%s\\n' {key} >> {file}; }}",
-                key = quote(&key)
-            );
-            target.shell_output(&script, "").map(|_| ())
-        };
-        let _ = done.send(work());
-    });
-    result
-        .await
-        .unwrap_or_else(|_| Err("the key could not be installed".into()))
 }
 
 /// Quit the app (from the "connection ended" panel).

@@ -10,7 +10,6 @@ import {
   hideEnded,
   mobile,
   offerHooks,
-  offerKey,
   rememberHost,
   saveConnection,
   savedConnection,
@@ -123,6 +122,10 @@ async function start() {
   const refocus = () => {
     if (!onMobile) term.focus();
   };
+  // tmux has reported its windows since the terminal client last started:
+  // the login worked and tmux runs. A client that ends before that failed
+  // to get in, and trying again by itself would only fail again.
+  let proven = false;
   const tabBar = initTabBar(document.getElementById("tabbar")!, refocus, (connection) => {
     saveConnection(connection);
     void connect(connection);
@@ -139,6 +142,7 @@ async function start() {
   document.querySelector("#tabbar .tabs")?.addEventListener("scroll", () => overlay.layout());
   // Listen for window lists before tmux starts, so the first one is not missed.
   await listen<TmuxState>("tmux-state", (event) => {
+    proven = true;
     // Tabs first: the overlay places perched birds from the tabs' positions.
     renderTabs(event.payload);
     overlay.update(event.payload);
@@ -172,23 +176,49 @@ async function start() {
     | { kind: "login"; host: string; password: boolean; wrong: boolean; public_key: string };
   interface Started {
     target: Target;
-    by_password: boolean;
   }
-  async function connect(connection: Connection | null, answers: Answers = {}) {
+  // The terminal shows a client that runs. False while a question or the
+  // "ended" panel is up.
+  let live = false;
+  // Attempts left to get a lost connection back without asking.
+  let retries = 0;
+  const RETRY_AFTER = [1000, 2000, 4000]; // ms before each attempt
+  /** Dim the terminal: what it shows is from before the connection went. */
+  const stale = (on: boolean) => document.body.classList.toggle("stale", on);
+
+  /**
+   * Show tmux on `connection`. With `again`, this is the app getting back a
+   * connection it had (after a drop, or on return from the background): the
+   * last screen stays, dimmed, until the new one arrives.
+   */
+  async function connect(connection: Connection | null, answers: Answers = {}, again = false) {
     current = connection;
+    live = false;
+    proven = false;
     const mine = ++attempt;
+    if (!again) retries = 0;
     hideEnded();
-    term.reset();
     const label = targetLabel(connection?.target);
     // Logging in over the network can take a few seconds.
-    tabBar.notice(label ? `connecting to ${label}…` : "");
-    // Nothing from the machine shown before may stay on screen.
-    clear(label);
+    tabBar.notice(label ? `${again ? "reconnecting" : "connecting"} to ${label}…` : "");
+    let fresh = !again;
+    if (fresh) {
+      term.reset();
+      // Nothing from the machine shown before may stay on screen.
+      clear(label);
+    }
+    stale(again);
 
     // A client that was replaced may still send its last bytes: drop them.
     const output = new Channel<ArrayBuffer>();
     output.onmessage = (bytes) => {
-      if (mine === attempt) term.write(new Uint8Array(bytes));
+      if (mine !== attempt) return;
+      if (!fresh) {
+        fresh = true;
+        term.reset();
+        stale(false);
+      }
+      term.write(new Uint8Array(bytes));
     };
     let started: Started;
     try {
@@ -211,13 +241,14 @@ async function start() {
     }
     if (mine !== attempt) return;
     tabBar.notice("");
+    live = true;
+    retries = 0;
     // The app may have picked the machine itself (RAVELALL_DIRECT): keep
     // what it picked, so that Reconnect goes to the same place.
     if (started.target.kind !== "local") {
       current = { target: started.target, session: connection?.session ?? "" };
     }
     rememberHost(started.target);
-    if (started.by_password) offerKey(targetLabel(started.target));
     term.focus();
   }
 
@@ -263,7 +294,16 @@ async function start() {
       case "message": {
         const local = !connection || connection.target.kind === "local";
         if (local && !onMobile) fatal(refusal.text);
-        else ended(refusal.text);
+        else if (retries > 0) {
+          // Getting a connection back: the network may need a moment.
+          const wait = RETRY_AFTER[RETRY_AFTER.length - retries] ?? 1000;
+          retries--;
+          const mine = attempt;
+          tabBar.notice(`reconnecting to ${targetLabel(connection?.target)}…`);
+          setTimeout(() => {
+            if (mine === attempt) void connect(connection, answers, true);
+          }, wait);
+        } else ended(refusal.text);
       }
     }
   }
@@ -282,11 +322,45 @@ async function start() {
     if (!onMobile) actions.push(["Quit", () => void invoke("app_quit")]);
     showEnded(message, actions);
   }
-  // A remote terminal client ended: detached, login failed, connection lost.
-  await listen<{ host: string }>("pty-exit", (event) => {
+  /** Get back the connection the app had, trying a few times. */
+  function reconnect() {
+    retries = RETRY_AFTER.length;
+    void connect(current, {}, true);
+  }
+  // A remote terminal client ended. If the user detached it or its session
+  // closed, say so and offer what to do next. If the connection was lost,
+  // get it back without asking.
+  await listen<{ host: string; lost: boolean }>("pty-exit", (event) => {
+    const was = live && proven;
+    live = false;
+    if (event.payload.lost && was && current) {
+      reconnect();
+      return;
+    }
     clear(event.payload.host);
     ended(`The connection to ${event.payload.host} ended.`);
   });
+
+  // A phone or tablet freezes an app soon after it leaves the screen, and
+  // the connection dies unseen. So the app lets go of tmux when it leaves,
+  // which also gives tmux its status line back, and returns to the same
+  // place when it is shown again.
+  if (onMobile) {
+    let away = false;
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (!live) return; // a question is up, or nothing is shown
+        away = true;
+        live = false;
+        attempt++; // what the old client still sends is not for the screen
+        stale(true);
+        void invoke("pty_stop").catch(() => {});
+      } else if (away) {
+        away = false;
+        if (current) reconnect();
+      }
+    });
+  }
 
   await connect(savedConnection());
 

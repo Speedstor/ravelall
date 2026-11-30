@@ -98,11 +98,11 @@ pub struct Terminal {
     /// Stops the client.
     pub end: Box<dyn FnMut() + Send>,
     /// Called once the output has ended, to collect the finished process.
-    pub wait: Box<dyn FnOnce() + Send>,
+    /// True when the connection to the other machine was lost, false when
+    /// the client ended by itself (detached, or its session closed).
+    pub wait: Box<dyn FnOnce() -> bool + Send>,
     /// The client's process id, when it runs on this computer.
     pub pid: Option<u32>,
-    /// True when the app's own SSH logged in with a password.
-    pub by_password: bool,
 }
 
 /// The remote terminal client prints its process id in this escape sequence
